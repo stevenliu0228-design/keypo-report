@@ -57,7 +57,7 @@ const fmt = (n: unknown) => Number(n || 0).toLocaleString("zh-TW")
 
 const PLAT: Record<string, string> = { FACEBOOK: "FB", YOUTUBE: "YT", THREADS: "Threads", TIKTOK: "TIKTOK", INSTAGRAM: "IG" }
 const plat = (m: unknown) => PLAT[String(m ?? "").toUpperCase()] || String(m ?? "").replace("論壇", "")
-const nameOf = (p: Post) => p.category || p.author || ""
+const nameOf = (p: Post) => p.author || p.category || ""
 const safeUrl = (u: unknown) => /^https:\/\//.test(String(u ?? "")) ? String(u) : ""
 
 function niceMax(v: number) {

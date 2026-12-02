@@ -26,7 +26,9 @@ function extractMeta(html: string) {
     html.match(/<meta[^>]+name=["']keywords["'][^>]+content=["']([^"']+)["']/i)?.[1]?.trim() ||
     html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']keywords["']/i)?.[1]?.trim() ||
     ""
-  return { title: ogTitle || title, desc, headings: headings.slice(0, 6), kwMeta }
+  // Extract plain text from body
+  const body = html.replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "").replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+  return { title: ogTitle || title, desc, headings: headings.slice(0, 6), kwMeta, fullText: body.slice(0, 10000) }
 }
 
 export async function POST(req: NextRequest) {
@@ -72,6 +74,7 @@ export async function POST(req: NextRequest) {
       desc: meta.desc,
       headings: meta.headings,
       kwMeta: meta.kwMeta,
+      fullText: meta.fullText,
     })
   } catch (e: unknown) {
     const msg = (e as Error).message || "無法連線"

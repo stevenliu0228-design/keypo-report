@@ -2,19 +2,11 @@
 import { useState, useEffect, useRef, useCallback } from "react"
 import { build, findPeaks, posTerms, overlaps, type SlideData, type ReportData } from "@/lib/slides"
 
-async function aiCall(task: string, input: object): Promise<unknown> {
-  const r = await fetch("/api/ai", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ task, input }),
-  })
-  const data = await r.json()
-  if (!r.ok) throw new Error(data?.error?.message || "AI 錯誤")
-  return data
-}
-
 /* helpers */
-function fmt(n: unknown) { return Number(n || 0).toLocaleString("zh-TW") }
+const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+const fmt = (n: unknown) => Number(n || 0).toLocaleString("zh-TW")
+const kwEsc = (w: string) => String(w).trim().replace(/\s+/g, "").replace(/[&|!?*~()\\]/g, m => "\\" + m)
+
 function localCheck(k: string) {
   if (/[｜＆！（）～？＊]/.test(k)) return "含全形符號，請改用半形"
   let d = 0
@@ -25,12 +17,24 @@ function localCheck(k: string) {
   return ""
 }
 
+function lastMonthRange() {
+  const now = new Date()
+  const y = now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear()
+  const m = now.getMonth() === 0 ? 12 : now.getMonth()
+  const last = new Date(y, m, 0).getDate()
+  const mm = String(m).padStart(2, "0")
+  return { sd: `${y}-${mm}-01`, ed: `${y}-${mm}-${last}` }
+}
+
 type StepStatus = { text: string; status: "run" | "ok" | "err" }
 type Post = {
   media?: string; category?: string; author?: string; link?: string
   engagement?: { comments?: number; likes?: number }; title?: string; content?: string
-  _type?: string; post_type?: string
+  _type?: string; post_type?: string; published_at?: string
 }
+type FinderItem = { w: string; source: string; why: string }
+type FinderResult = { brand: FinderItem[]; product: FinderItem[]; exclude: FinderItem[] }
+type NoiseItem = { label: string; reason: string; terms: string[]; accounts: string[]; ids: number[] }
 
 async function apiCall(tool: string, input: object): Promise<unknown> {
   const r = await fetch("/api/keydata", {
@@ -50,36 +54,72 @@ async function apiCall(tool: string, input: object): Promise<unknown> {
   return data
 }
 
+async function aiCall(task: string, input: object): Promise<unknown> {
+  const r = await fetch("/api/ai", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ task, input }),
+  })
+  const data = await r.json()
+  if (!r.ok) throw new Error(data?.error?.message || "AI 錯誤")
+  return data
+}
+
 export default function HomePage() {
   const [brand, setBrand] = useState("上野烤肉飯")
   const [kw, setKw] = useState("上野烤肉飯")
-  const [sd, setSd] = useState("2026-11-01")
-  const [ed, setEd] = useState("2026-11-30")
+  const [sd, setSd] = useState(() => lastMonthRange().sd)
+  const [ed, setEd] = useState(() => lastMonthRange().ed)
   const [srcs, setSrcs] = useState({ NEWS: true, SM: true, BBS: true, BLOG: true })
   const [kwMsg, setKwMsg] = useState({ text: "", ok: true })
   const [steps, setSteps] = useState<StepStatus[]>([])
   const [slides, setSlides] = useState<SlideData[]>([])
   const [running, setRunning] = useState(false)
   const [ranOnce, setRanOnce] = useState(false)
+  const [exclAccts, setExclAccts] = useState<string[]>([])
+  const [reportHeader, setReportHeader] = useState("")
   const deckRef = useRef<HTMLDivElement>(null)
+  const kwRef = useRef<HTMLTextAreaElement>(null)
 
-  // /api/site state
+  // Finder state
   const [siteUrl, setSiteUrl] = useState("")
-  const [showSite, setShowSite] = useState(false)
+  const [siteText, setSiteText] = useState("")
   const [siteLoading, setSiteLoading] = useState(false)
-  const [siteData, setSiteData] = useState<{ title: string; desc: string; headings: string[]; kwMeta: string } | null>(null)
   const [siteErr, setSiteErr] = useState("")
+  const [finderLoading, setFinderLoading] = useState(false)
+  const [finderMsg, setFinderMsg] = useState({ text: "", ok: true })
+  const [finderResult, setFinderResult] = useState<FinderResult | null>(null)
+  const [brandChecked, setBrandChecked] = useState<string[]>([])
+  const [productChecked, setProductChecked] = useState<string[]>([])
+  const [excludeChecked, setExcludeChecked] = useState<string[]>([])
+  const [productMode, setProductMode] = useState<"and" | "or">("and")
+  const [brandExtra, setBrandExtra] = useState("")
+  const [productExtra, setProductExtra] = useState("")
+  const [excludeExtra, setExcludeExtra] = useState("")
+  const [extraBrands, setExtraBrands] = useState<string[]>([])
+  const [extraProducts, setExtraProducts] = useState<string[]>([])
+  const [extraExcludes, setExtraExcludes] = useState<string[]>([])
 
-  // AI 功能 state
-  const [nlText, setNlText] = useState("")
+  // Noise state
+  const [noiseLoading, setNoiseLoading] = useState(false)
+  const [noiseArts, setNoiseArts] = useState<Post[]>([])
+  const [noiseOv, setNoiseOv] = useState<{ v: string; ids: number[] }[]>([])
+  const [noiseAI, setNoiseAI] = useState<NoiseItem[]>([])
+  const [noiseNote, setNoiseNote] = useState("")
+  const [noiseOvChecked, setNoiseOvChecked] = useState<boolean[]>([])
+  const [noiseJChecked, setNoiseJChecked] = useState<boolean[]>([])
+  const [showNoiseOut, setShowNoiseOut] = useState(false)
+  const [exclAcctNote, setExclAcctNote] = useState("")
+
+  // NL translate state
+  const [trDesc, setTrDesc] = useState("")
   const [showNL, setShowNL] = useState(false)
-  const [nlLoading, setNlLoading] = useState(false)
-  const [storedPosts, setStoredPosts] = useState<Post[]>([])
-  const [storedOverlaps, setStoredOverlaps] = useState<{ v: string }[]>([])
-  const [storedPeaks, setStoredPeaks] = useState<{ i: number; label: string }[]>([])
-  const [noiseResult, setNoiseResult] = useState<{ term: string; noise: boolean; reason: string }[]>([])
-  const [annotations, setAnnotations] = useState<{ label: string; reason: string }[]>([])
-  const [aiRunning, setAiRunning] = useState<string | null>(null)
+  const [trLoading, setTrLoading] = useState(false)
+  const [trResult, setTrResult] = useState<{ q: string; explain: string[]; err: string; total?: number } | null>(null)
+
+  // ovwarn after generate
+  const [ovwarn, setOvwarn] = useState<{ v: string; ids: number[] }[]>([])
+  const [ovChecked, setOvChecked] = useState<boolean[]>([])
 
   // draft auto-restore on mount
   useEffect(() => {
@@ -115,7 +155,6 @@ export default function HomePage() {
     return () => ro.disconnect()
   }, [slides])
 
-  // insert placeholder removal on focus
   useEffect(() => {
     deckRef.current?.querySelectorAll<HTMLElement>(".ph").forEach(p => {
       p.parentElement?.addEventListener("focus", e => {
@@ -125,77 +164,147 @@ export default function HomePage() {
     })
   }, [slides])
 
+  // clear exclAccts when kw changes manually
+  const handleKwChange = (v: string) => {
+    setKw(v)
+    setExclAccts([])
+    setExclAcctNote("")
+    const e = localCheck(v.trim())
+    setKwMsg({ text: e, ok: !e })
+  }
+
   const searchType = Object.entries(srcs).filter(([, v]) => v).map(([k]) => k).join(",") || "NEWS,SM,BBS,BLOG"
-
-  async function analyzeSite() {
-    if (!siteUrl.trim()) return
-    setSiteLoading(true); setSiteData(null); setSiteErr("")
-    try {
-      const r = await fetch("/api/site", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: siteUrl }),
-      })
-      const data = await r.json()
-      if (!r.ok) { setSiteErr(data?.error?.message || "無法載入網站"); setSiteLoading(false); return }
-      setSiteData(data)
-      // Auto-fill brand name from title if brand is still default
-      if (data.title) {
-        const shortTitle = data.title.split(/[｜|–—|-]/)[0].trim()
-        if (shortTitle && !brand) setBrand(shortTitle)
-      }
-    } catch (e) { setSiteErr(String((e as Error).message)) }
-    setSiteLoading(false)
-  }
-
-  async function translateKw() {
-    if (!nlText.trim()) return
-    setNlLoading(true)
-    try {
-      const r = await aiCall("translate", { text: nlText }) as { keyword: string }
-      setKw(r.keyword)
-      setShowNL(false)
-      setNlText("")
-      setKwMsg({ text: "已轉換，請確認語法後再產生報告", ok: true })
-    } catch (e) {
-      setKwMsg({ text: String((e as Error).message), ok: false })
-    }
-    setNlLoading(false)
-  }
-
-  async function analyzeNoise() {
-    if (!storedOverlaps.length || !storedPosts.length) return
-    setAiRunning("noise")
-    try {
-      const r = await aiCall("noise", {
-        terms: storedOverlaps.map(o => o.v),
-        keyword: kw,
-        posts: storedPosts.slice(0, 30),
-      }) as { items: { term: string; noise: boolean; reason: string }[] }
-      setNoiseResult(r.items || [])
-    } catch (e) {
-      setNoiseResult([{ term: "錯誤", noise: false, reason: String((e as Error).message) }])
-    }
-    setAiRunning(null)
-  }
-
-  async function annotatePeaks() {
-    if (!storedPeaks.length) return
-    setAiRunning("annotate")
-    try {
-      const r = await aiCall("annotate", { peaks: storedPeaks, brand }) as { annotations: { label: string; reason: string }[] }
-      setAnnotations(r.annotations || [])
-    } catch (e) {
-      setAnnotations([{ label: "錯誤", reason: String((e as Error).message) }])
-    }
-    setAiRunning(null)
-  }
 
   const addStep = useCallback((text: string, status: StepStatus["status"] = "run") => {
     setSteps(prev => [...prev, { text, status }])
     return (s: "ok" | "err", m?: string) => setSteps(prev => prev.map((p, i) => i === prev.length - 1 ? { text: m ? text + "：" + m : text, status: s } : p))
   }, [])
 
+  /* ── 官網抓取 ── */
+  async function fetchSite() {
+    if (!siteUrl.trim()) return
+    setSiteLoading(true); setSiteErr(""); setSiteText("")
+    try {
+      const r = await fetch("/api/site", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: siteUrl }),
+      })
+      const data = await r.json() as { title?: string; fullText?: string; error?: { message: string } }
+      if (!r.ok) { setSiteErr(data?.error?.message || "無法載入網站"); setSiteLoading(false); return }
+      if (data.fullText) {
+        setSiteText(data.fullText)
+      } else {
+        setSiteErr("抓不到文字，請直接貼官網內容到下方文字框")
+      }
+      if (data.title && !brand) setBrand(data.title.split(/[｜|–—|-]/)[0].trim())
+    } catch (e) { setSiteErr(String((e as Error).message)) }
+    setSiteLoading(false)
+  }
+
+  /* ── 找出關鍵字 ── */
+  async function runFinder() {
+    if (!brand) { setFinderMsg({ text: "請先填寫品牌名稱", ok: false }); return }
+    setFinderLoading(true); setFinderMsg({ text: "查詢 KEYPO 網友討論詞…", ok: true }); setFinderResult(null)
+    const base = { keyword: kwEsc(brand), start_date: sd.replace(/-/g, ""), end_date: ed.replace(/-/g, ""), search_type: "NEWS,SM,BBS,BLOG" }
+    let hot: string[] = [], con: string[] = [], net: string[] = []
+    try { hot = ((await apiCall("hot_keyword", { ...base, top_k: 50 }) as { results?: { items?: { name: string }[] } }).results?.items || []).map(i => i.name) } catch {}
+    try { con = ((await apiCall("concept_explore", { ...base, top_k: 20 }) as { results?: { items?: { name: string }[] } }).results?.items || []).map(i => i.name) } catch {}
+    try { net = ((await apiCall("keyword_network", { ...base, top_k: 10 }) as { results?: { nodes?: { name: string; related?: ({ name?: string } | string)[] }[] } }).results?.nodes || []).flatMap(n => [n.name, ...(n.related || []).map(r => typeof r === "string" ? r : r.name || "")]) } catch {}
+    const discussion = [...new Set([...hot, ...con, ...net])].filter(Boolean)
+    setFinderMsg({ text: "AI 整理關鍵字…", ok: true })
+    try {
+      const r = await aiCall("finder", { brand, site: siteText.slice(0, 8000), discussion }) as FinderResult
+      setFinderResult(r)
+      setBrandChecked((r.brand || []).slice(0, 3).map(i => i.w))
+      setProductChecked([])
+      setExcludeChecked([])
+      setExtraBrands([]); setExtraProducts([]); setExtraExcludes([])
+      setFinderMsg({ text: "勾選要用的詞，再按「組成布林語法」", ok: true })
+    } catch (e) { setFinderMsg({ text: "整理失敗：" + (e as Error).message, ok: false }) }
+    setFinderLoading(false)
+  }
+
+  /* ── 組成布林語法 ── */
+  function buildBoolSyntax() {
+    const G = (a: string[]) => a.length > 1 ? "(" + a.join("|") + ")" : a[0]
+    const b = [...brandChecked, ...extraBrands].map(kwEsc).filter(Boolean)
+    const p = [...productChecked, ...extraProducts].map(kwEsc).filter(Boolean)
+    const x = [...excludeChecked, ...extraExcludes].map(kwEsc).filter(Boolean)
+    if (!b.length && !p.length) { setFinderMsg({ text: "請至少勾選一個品牌字或產品字", ok: false }); return }
+    let q = (productMode === "or" || !b.length) ? G([...b, ...p]) : p.length ? "(" + G(b) + "&" + G(p) + ")" : G(b)
+    if (x.length) q += "!" + G(x)
+    setKw(q)
+    setExclAccts([]); setExclAcctNote("")
+    setTimeout(() => checkKw(), 100)
+  }
+
+  /* ── 雜訊檢查 ── */
+  async function runNoise() {
+    const k = kw.trim().replace(/\s*\n\s*/g, "")
+    if (!k) return
+    const le = localCheck(k)
+    if (le) { setKwMsg({ text: le, ok: false }); return }
+    setNoiseLoading(true); setShowNoiseOut(false); setKwMsg({ text: "抽樣主文中…", ok: true })
+    try {
+      const base = { keyword: k, start_date: sd.replace(/-/g, ""), end_date: ed.replace(/-/g, ""), search_type: searchType }
+      if (exclAccts.length) Object.assign(base, { author_filter: exclAccts.map(a => "!" + a).join(",") })
+      let arts: Post[] = []
+      for (let pg = 1; pg <= 4; pg++) {
+        const r = await apiCall("textlist", { ...base, post_type: "post", page: pg }) as { results?: Post[]; meta?: { total_pages?: number } }
+        arts = arts.concat(r.results || [])
+        if ((r.meta?.total_pages || 1) <= pg) break
+      }
+      if (!arts.length) { setKwMsg({ text: "期間內沒有抓到主文", ok: false }); setNoiseLoading(false); return }
+
+      // Only check brand-name terms to avoid false positives (G4 fix)
+      const brandTerms = posTerms(k).filter(t => t.length >= 2 && (t === brand || brand.includes(t) || t.includes(brand)))
+      const termsToCheck = brandTerms.length ? brandTerms : posTerms(k).slice(0, 1)
+      const ov = overlaps(arts, termsToCheck)
+
+      setNoiseArts(arts)
+      setNoiseOv(ov)
+      setKwMsg({ text: `AI 判讀 ${arts.length} 篇主文…`, ok: true })
+
+      let nzItems: NoiseItem[] = [], nzNote = ""
+      try {
+        const list = arts.map((a, i) => ({ i, t: String((a.title || "") + " " + (a.content || "")).replace(/\s+/g, " ").slice(0, 180), src: (a.media || "") + "/" + (a.category || a.author || "") }))
+        const aiRes = await aiCall("noise", { brand, keyword: k, ov: ov.map(o => ({ v: o.v, count: o.ids.length })), posts: list }) as { noise?: NoiseItem[]; note?: string }
+        nzItems = aiRes.noise || []
+        nzNote = aiRes.note || ""
+      } catch { nzNote = "AI 判讀未完成，以下只列程式比對結果。" }
+
+      const aiTerms = new Set(nzItems.flatMap(n => n.terms || []))
+      setNoiseAI(nzItems)
+      setNoiseNote(nzNote)
+      setNoiseOvChecked(ov.map(o => aiTerms.has(o.v)))
+      setNoiseJChecked(nzItems.map(() => true))
+      setShowNoiseOut(true)
+      setKwMsg({ text: "", ok: true })
+    } catch (e) { setKwMsg({ text: "雜訊檢查失敗：" + (e as Error).message, ok: false }) }
+    setNoiseLoading(false)
+  }
+
+  /* ── 套用雜訊排除 ── */
+  function applyNoise() {
+    const pickedJ = noiseAI.filter((_, j) => noiseJChecked[j])
+    const terms = [...new Set([
+      ...pickedJ.flatMap(n => n.terms || []),
+      ...noiseOv.filter((_, j) => noiseOvChecked[j]).map(o => o.v)
+    ])].map(kwEsc).filter(Boolean)
+    const accts = [...new Set(pickedJ.flatMap(n => n.accounts || []))]
+    let q = kw.trim()
+    if (terms.length) q = (/[|&!~]/.test(q) ? "(" + q + ")" : q) + "!" + (terms.length > 1 ? "(" + terms.join("|") + ")" : terms[0])
+    setKw(q)
+    const newAccts = [...new Set([...exclAccts, ...accts])]
+    setExclAccts(newAccts)
+    const note = newAccts.length ? "另外會排除帳號：" + newAccts.join("、") : ""
+    setExclAcctNote(note)
+    setShowNoiseOut(false)
+    setTimeout(() => checkKw(), 100)
+  }
+
+  /* ── 語法檢查 ── */
   async function checkKw() {
     const k = kw.trim().replace(/\s*\n\s*/g, "")
     if (!k) return
@@ -203,20 +312,66 @@ export default function HomePage() {
     if (le) { setKwMsg({ text: le, ok: false }); return }
     setKwMsg({ text: "檢查中…", ok: true })
     try {
-      const r = await apiCall("keyword", { keyword: k, start_date: sd.replace(/-/g, ""), end_date: ed.replace(/-/g, ""), search_type: searchType }) as { results?: { total?: number; query_valid?: boolean; reason?: string } }
+      const r = await apiCall("keyword", {
+        ...(exclAccts.length ? { author_filter: exclAccts.map(a => "!" + a).join(",") } : {}),
+        keyword: k,
+        start_date: sd.replace(/-/g, ""), end_date: ed.replace(/-/g, ""),
+        search_type: searchType
+      }) as { results?: { total?: number; query_valid?: boolean; reason?: string } }
       const x = r.results || {}
       if (x.query_valid === false) setKwMsg({ text: "語法錯誤：" + (x.reason || ""), ok: false })
       else setKwMsg({ text: `語法正確，期間內命中 ${fmt(x.total)} 則`, ok: true })
     } catch (e) { setKwMsg({ text: String((e as Error).message), ok: false }) }
   }
 
+  /* ── NL 轉布林 ── */
+  async function runTranslate(fixData?: { q: string; err: string }) {
+    if (!trDesc.trim()) return
+    setTrLoading(true); setTrResult(null)
+    try {
+      let r = await aiCall("translate", { desc: trDesc, ...(fixData ? { fix: fixData } : {}) }) as { query?: string; explain?: string[] }
+      let q = String(r.query || "").trim()
+      let err = localCheck(q), chkTotal: number | undefined
+
+      // auto-fix once if syntax error
+      if (err) {
+        const r2 = await aiCall("translate", { desc: trDesc, fix: { q, err } }) as { query?: string; explain?: string[] }
+        q = String(r2.query || "").trim(); r = r2
+        err = localCheck(q)
+      }
+
+      if (!err) {
+        try {
+          const ckr = await apiCall("keyword", { keyword: q, start_date: sd.replace(/-/g, ""), end_date: ed.replace(/-/g, ""), search_type: searchType }) as { results?: { total?: number; query_valid?: boolean; reason?: string } }
+          if (ckr.results?.query_valid === false) err = ckr.results.reason || "語法錯誤"
+          else chkTotal = ckr.results?.total
+        } catch {}
+      }
+
+      setTrResult({ q, explain: r.explain || [], err, total: chkTotal })
+    } catch (e) { setTrResult({ q: "", explain: [], err: (e as Error).message }) }
+    setTrLoading(false)
+  }
+
+  /* ── 套用 NL 結果 ── */
+  function applyTr() {
+    if (!trResult?.q) return
+    setKw(trResult.q)
+    setExclAccts([]); setExclAcctNote("")
+    setShowNL(false)
+  }
+
+  /* ── 產生報告 ── */
   async function generate() {
     const k = kw.trim().replace(/\s*\n\s*/g, "")
     if (!k || !brand) return
     const le = localCheck(k)
     if (le) { setKwMsg({ text: le, ok: false }); return }
-    setRunning(true); setSteps([]); setSlides([])
-    const base = { keyword: k, start_date: sd.replace(/-/g, ""), end_date: ed.replace(/-/g, ""), search_type: searchType }
+    setRunning(true); setSteps([]); setSlides([]); setOvwarn([]); setOvChecked([]); setReportHeader("")
+
+    const base: Record<string, unknown> = { keyword: k, start_date: sd.replace(/-/g, ""), end_date: ed.replace(/-/g, ""), search_type: searchType }
+    if (exclAccts.length) base.author_filter = exclAccts.map(a => "!" + a).join(",")
+
     const CN = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"]
     const a = +sd.slice(5, 7), b = +ed.slice(5, 7)
     const period = a === b ? CN[a] + "月" : CN[a] + "-" + CN[b] + "月"
@@ -234,6 +389,12 @@ export default function HomePage() {
       const vt = { date: vtr.results?.date || [], series: vtr.results?.series || [{ key: "total", g: [] }], total: vtr.results?.total || 0 }
       st("ok", fmt(vt.total) + " 則")
 
+      // F1: period truncation warning
+      const gotFirst = vt.date[0]
+      if (gotFirst && gotFirst > sd) {
+        setSteps(prev => [...prev, { text: `⚠️ KEYDATA 只回傳 ${gotFirst} 起的資料（試用帳號單次查詢最多約 31 天），報告內容以實際回傳區間為準。`, status: "ok" }])
+      }
+
       // 3 volume_distribution
       st = addStep("3. 抓取聲量分佈")
       const vdr = await apiCall("volume_distribution", base) as { results?: { series?: { key: string; t: number }[] } }
@@ -246,7 +407,7 @@ export default function HomePage() {
       const dsr = { results: { by_type: dsrr.results?.by_type || [] } }
       st("ok")
 
-      // 5 textlist (posts for topC, topL)
+      // 5 textlist
       st = addStep("5. 抓取貼文列表")
       let allPosts: Post[] = []
       for (let pg = 1; pg <= 6; pg++) {
@@ -254,47 +415,98 @@ export default function HomePage() {
         allPosts = allPosts.concat(r.results || [])
         if ((r.meta?.total_pages || 1) <= pg) break
       }
-      // dedupe by platform for topC / topL
-      const byPlat: Record<string, Post[]> = {}
-      allPosts.forEach(p => { const pl = String(p.media || "other"); (byPlat[pl] = byPlat[pl] || []).push(p) })
-      const topC = Object.values(byPlat).map(ps => ps.sort((a, b) => (b.engagement?.comments || 0) - (a.engagement?.comments || 0))[0]).filter(Boolean).sort((a, b) => (b.engagement?.comments || 0) - (a.engagement?.comments || 0)).slice(0, 8)
-      const topL = Object.values(byPlat).map(ps => ps.sort((a, b) => (b.engagement?.likes || 0) - (a.engagement?.likes || 0))[0]).filter(Boolean).sort((a, b) => (b.engagement?.likes || 0) - (a.engagement?.likes || 0)).slice(0, 8)
+      // G3: dedupe + skip 0 engagement
+      const byPlatC: Record<string, Post[]> = {}, byPlatL: Record<string, Post[]> = {}
+      allPosts.forEach(p => {
+        const pl = String(p.media || "other")
+        ;(byPlatC[pl] = byPlatC[pl] || []).push(p)
+        ;(byPlatL[pl] = byPlatL[pl] || []).push(p)
+      })
+      const topC = Object.values(byPlatC).map(ps => ps.sort((a, bx) => (bx.engagement?.comments || 0) - (a.engagement?.comments || 0))[0]).filter(p => (p?.engagement?.comments || 0) > 0).sort((a, bx) => (bx.engagement?.comments || 0) - (a.engagement?.comments || 0)).slice(0, 8)
+      const topL = Object.values(byPlatL).map(ps => ps.sort((a, bx) => (bx.engagement?.likes || 0) - (a.engagement?.likes || 0))[0]).filter(p => (p?.engagement?.likes || 0) > 0).sort((a, bx) => (bx.engagement?.likes || 0) - (a.engagement?.likes || 0)).slice(0, 8)
       st("ok", allPosts.length + " 篇")
 
-      // 6 spread_trend
+      // ovwarn: only check brand terms (G4)
+      const brandTerms = posTerms(k).filter(t => t.length >= 2 && (t === brand || brand.includes(t) || t.includes(brand)))
+      const termsForOv = brandTerms.length ? brandTerms : posTerms(k).slice(0, 1)
+      const ovr = overlaps(allPosts, termsForOv)
+
+      // 6 spread_trend - G5: use prototype's dayInterval formula, top 10 channels
       st = addStep("6. 抓取傳播趨勢")
-      const days = Math.ceil((new Date(ed).getTime() - new Date(sd).getTime()) / 86400000)
-      const dayInterval = days <= 10 ? 1 : days <= 45 ? 7 : 30
-      const spr = await apiCall("spread_trend", { ...base, day_interval: dayInterval, top_k: 25, sort: "total" }) as { results?: { periods?: string[]; channels?: { source: string; name: string; g: number[] }[]; max_value?: number } }
-      const sp = { periods: spr.results?.periods || [], channels: spr.results?.channels || [], max_value: spr.results?.max_value || 1 }
+      const dint = vt.date.length <= 10 ? 1 : vt.date.length <= 45 ? 10 : 30
+      const spr = await apiCall("spread_trend", { ...base, day_interval: dint, top_k: 25, sort: "total" }) as { results?: { periods?: string[]; channels?: { source: string; name: string; g: number[] }[]; max_value?: number } }
+      // Sort channels by total volume, keep top 10
+      const allChans = spr.results?.channels || []
+      const sortedChans = allChans.sort((a, bx) => bx.g.reduce((s, v) => s + v, 0) - a.g.reduce((s, v) => s + v, 0)).slice(0, 10)
+      const sp = { periods: spr.results?.periods || [], channels: sortedChans, max_value: spr.results?.max_value || 1 }
       st("ok")
 
-      // 7 opinion_leader
+      // 7 opinion_leader - G1: use results.leaders
       st = addStep("7. 抓取關鍵領袖")
-      const olr = await apiCall("opinion_leader", { ...base, top_k: 20 }) as { results?: { items?: { source: string; name: string; posts: number; replies: number; likes: number }[] } }
-      const ol = olr.results?.items || []
+      const olr = await apiCall("opinion_leader", { ...base, top_k: 20 }) as { results?: { leaders?: { rank?: number; source: string; name: string; channel_type?: string; likes: number; replies: number; posts: number }[] } }
+      const ol = olr.results?.leaders || []
       st("ok")
 
       // 8 hot_keyword
       st = addStep("8. 抓取熱門關鍵字")
-      const hkr = await apiCall("hot_keyword", { ...base, top_k: 60 }) as { results?: { items?: { name: string; font_size?: number; value?: number }[] } }
+      const hkr = await apiCall("hot_keyword", { ...base, top_k: 60, match_frontend: true }) as { results?: { items?: { name: string; font_size?: number; value?: number }[] } }
       const hk = hkr.results?.items || []
       st("ok")
 
-      // 9 sentiment
+      // 9 sentiment (no author_filter)
       st = addStep("9. 抓取好感度")
-      const ser = await apiCall("sentiment", { keyword: k, start_date: base.start_date, end_date: base.end_date, search_type: searchType }) as { results?: { date?: string[]; series?: { key: string; g: number[]; t: number; pc: number }[] } }
+      const ser = await apiCall("sentiment", { keyword: k, start_date: String(base.start_date), end_date: String(base.end_date), search_type: searchType }) as { results?: { date?: string[]; series?: { key: string; g: number[]; t: number; pc: number }[] } }
       const se = { date: ser.results?.date || [], series: ser.results?.series || [] }
       st("ok")
 
-      // 10 interaction_power
+      // 10 interaction_power - G2: use results.topics[0]
       st = addStep("10. 抓取互動力")
-      const ipr = await apiCall("interaction_power", base) as { results?: unknown }
-      const ip = (ipr.results || {}) as ReportData["ip"]
+      const ipr = await apiCall("interaction_power", base) as { results?: { topics?: ReportData["ip"][] } }
+      const ip = (ipr.results?.topics?.[0] || {}) as ReportData["ip"]
       st("ok")
 
       // find peaks
-      const peaks = findPeaks(vt.date, vt.series[0]?.g || []).map(p => ({ i: p.i, label: p.date }))
+      const rawPeaks = findPeaks(vt.date, vt.series[0]?.g || [])
+      const peaks = rawPeaks.map(p => ({ i: p.i, label: vt.date[p.i]?.slice(5).replace("-", "/") + "\n高峰" }))
+
+      // fetch peak day articles for AI annotate
+      st = addStep("11. 高峰日文章")
+      const pkWithPosts: { i: number; date: string; v: number; posts: Post[] }[] = []
+      for (const p of rawPeaks) {
+        const d = vt.date[p.i]
+        let dayPosts = allPosts.filter(x => (x.published_at || "").slice(0, 10) === d).slice(0, 5)
+        if (dayPosts.length < 2) {
+          try {
+            const r2 = await apiCall("textlist", { ...base, start_date: d.replace(/-/g, ""), end_date: d.replace(/-/g, ""), post_type: "post", page: 1 }) as { results?: Post[] }
+            dayPosts = r2.results?.slice(0, 5) || dayPosts
+          } catch {}
+        }
+        pkWithPosts.push({ i: p.i, date: d, v: vt.series[0]?.g?.[p.i] || 0, posts: dayPosts })
+      }
+      st("ok", pkWithPosts.length + " 個高峰")
+
+      // AI annotate - auto during generate (C)
+      st = addStep("12. AI 標註高峰與貼文類型")
+      const uniq = [...new Map([...topC, ...topL].map(p => [p.link, p])).values()]
+      try {
+        const aiRes = await aiCall("annotate", {
+          brand,
+          peaks: pkWithPosts.map(p => ({ date: p.date, volume: p.v, posts: p.posts.map(x => ({ title: String(x.title || "").slice(0, 90), source: x.category || x.media })) })),
+          posts: uniq.map((x, id) => ({ id, title: String(x.title || "").slice(0, 120), source: x.category || x.media }))
+        }) as { peaks?: { date: string; label: string }[]; types?: { id: number; label: string }[] }
+
+        ;(aiRes.peaks || []).forEach(o => {
+          const p = peaks.find(q => vt.date[q.i] === o.date)
+          if (p) p.label = String(o.label || "").replace(/\\n/g, "\n")
+        })
+        ;(aiRes.types || []).forEach(o => {
+          const p = uniq[o.id]
+          if (p) p._type = String(o.label || "").replace(/\\n/g, "\n")
+        })
+        st("ok")
+      } catch (x) {
+        st("err", (x as Error).message?.includes("not_granted") ? "未允許，標註請自行填寫" : "未完成，標註請自行填寫")
+      }
 
       // build slides
       st = addStep("產生投影片")
@@ -303,37 +515,44 @@ export default function HomePage() {
       setSlides(S)
       st("ok")
 
-      // store for AI features
-      const ov = overlaps(allPosts, posTerms(k))
-      setStoredPosts(allPosts)
-      setStoredOverlaps(ov)
-      setStoredPeaks(peaks)
-      setNoiseResult([])
-      setAnnotations([])
+      // F2: report header
+      let hdr = `本份報告查詢關鍵字：${k}（${sd} ～ ${ed}）`
+      if (exclAccts.length) hdr += `　排除帳號：${exclAccts.join("、")}`
+      setReportHeader(hdr)
 
-      if (ov.length) {
-        addStep(`⚠️ 發現 ${ov.length} 個可能雜訊詞（${ov.slice(0, 3).map(o => o.v).join("、")}…）可用下方「AI 分析雜訊」確認`, "ok")
+      // B4: ovwarn
+      if (ovr.length) {
+        setOvwarn(ovr.slice(0, 12))
+        setOvChecked(ovr.slice(0, 12).map(() => true))
       }
 
       setRanOnce(true)
     } catch (e) {
       const msg = String((e as Error).message)
-      const hint = msg.includes("登入") ? " → 請重新整理頁面" :
-        msg.includes("頻繁") ? " → 請等 30 秒後重試" :
-        msg.includes("連線") ? " → 請確認網路後重試" : ""
+      const hint = msg.includes("登入") ? " → 請重新整理頁面" : msg.includes("頻繁") ? " → 請等 30 秒後重試" : msg.includes("連線") ? " → 請確認網路後重試" : ""
       addStep("失敗：" + msg + hint, "err")
     }
     setRunning(false)
   }
 
+  /* ── 套用 ovwarn 並重新產生 ── */
+  function applyOvwarnAndRegenerate() {
+    const terms = ovwarn.filter((_, i) => ovChecked[i]).map(o => kwEsc(o.v)).filter(Boolean)
+    if (!terms.length) return
+    const q = kw.trim()
+    setKw((/[|&!~]/.test(q) ? "(" + q + ")" : q) + "!" + (terms.length > 1 ? "(" + terms.join("|") + ")" : terms[0]))
+    setTimeout(() => generate(), 100)
+  }
+
+  /* ── 下載 PPT ── */
   async function downloadPPT() {
-    const slides = deckRef.current?.querySelectorAll<HTMLElement>(".slide")
-    if (!slides?.length) return
+    const slEls = deckRef.current?.querySelectorAll<HTMLElement>(".slide")
+    if (!slEls?.length) return
     // @ts-expect-error pptxgenjs loaded from CDN
     const pptx = new window.PptxGenJS()
     pptx.defineLayout({ name: "WIDESCREEN", width: 13.33, height: 7.5 })
     pptx.layout = "WIDESCREEN"
-    for (const sl of Array.from(slides)) {
+    for (const sl of Array.from(slEls)) {
       const slide = pptx.addSlide()
       const bgCol = (sl.style.background || sl.style.backgroundColor || "#F3F5F9").replace("#", "")
       slide.background = { color: bgCol || "F3F5F9" }
@@ -347,18 +566,19 @@ export default function HomePage() {
         slide.addText(txt, { x: left, y: top, w, h, fontSize: fsize, color: color || "000000", fontFace: "Microsoft JhengHei", bold: true, wrap: true })
       })
     }
-    const a = +sd.slice(5, 7), b = +ed.slice(5, 7)
+    const na = +sd.slice(5, 7), nb = +ed.slice(5, 7)
     const CN = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"]
-    const period = a === b ? CN[a] + "月" : CN[a] + "-" + CN[b] + "月"
-    await pptx.writeFile({ fileName: `${brand}_${period}_聲量分析報告.pptx` })
+    const per = na === nb ? CN[na] + "月" : CN[na] + "-" + CN[nb] + "月"
+    await pptx.writeFile({ fileName: `${brand}_${per}_聲量分析報告.pptx` })
   }
+
+  const cbStyle: React.CSSProperties = { width: 22, height: 22, flex: "none", accentColor: "#459592", cursor: "pointer" }
+  const rowStyle: React.CSSProperties = { display: "flex", flexDirection: "row" as const, alignItems: "center", gap: 8, fontWeight: 500, cursor: "pointer", minHeight: 40 }
 
   return (
     <div className="min-h-screen" style={{ background: "#eef1f4" }}>
-      {/* pptxgenjs */}
       <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js" async />
 
-      {/* header */}
       <header style={{ background: "#459592", color: "#fff", padding: "20px 32px 28px" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <div>
@@ -370,7 +590,6 @@ export default function HomePage() {
       </header>
 
       <main style={{ padding: "0 max(4vw,16px) 40px" }}>
-        {/* form card */}
         <div style={{ background: "#fff", borderRadius: 14, padding: 20, marginTop: -6, boxShadow: "0 4px 18px rgba(0,0,0,.08)", display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: "14px 18px" }}>
 
           {/* 品牌 */}
@@ -379,93 +598,255 @@ export default function HomePage() {
             <input style={inputStyle} value={brand} onChange={e => setBrand(e.target.value)} placeholder="品牌名稱" required />
           </label>
 
-          {/* 網站分析 */}
-          <div style={{ gridColumn: "1/-1" }}>
-            <button style={{ ...chipBtn, background: "#2d2d2d", color: "#FFD60A", borderColor: "#2d2d2d" }} type="button" onClick={() => { setShowSite(v => !v); setSiteData(null); setSiteErr("") }}>
-              🌐 從品牌官網取得資訊
-            </button>
-            {showSite && (
-              <div style={{ marginTop: 10 }}>
-                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  <input
-                    style={{ ...inputStyle, flex: 1, fontSize: 14 }}
-                    placeholder="輸入品牌官網網址，例如 https://example.com"
-                    value={siteUrl}
-                    onChange={e => setSiteUrl(e.target.value)}
-                    onKeyDown={e => { if (e.key === "Enter") analyzeSite() }}
-                  />
-                  <button style={{ ...btnAlt, minHeight: 44, whiteSpace: "nowrap" as const }} type="button" onClick={analyzeSite} disabled={siteLoading}>
-                    {siteLoading ? "載入中…" : "分析"}
-                  </button>
-                </div>
-                {siteErr && <div style={{ color: "#c0392b", fontSize: 13, marginTop: 6 }}>{siteErr}</div>}
-                {siteData && (
-                  <div style={{ marginTop: 10, background: "#eef1f4", borderRadius: 10, padding: "12px 14px", fontSize: 14 }}>
-                    <div><strong>標題：</strong>{siteData.title}</div>
-                    {siteData.desc && <div style={{ marginTop: 4 }}><strong>描述：</strong>{siteData.desc}</div>}
-                    {siteData.kwMeta && <div style={{ marginTop: 4 }}><strong>關鍵字 meta：</strong>{siteData.kwMeta}</div>}
-                    {siteData.headings.length > 0 && <div style={{ marginTop: 4 }}><strong>標題文字：</strong>{siteData.headings.join("、")}</div>}
-                    <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" as const }}>
-                      {siteData.title && (
-                        <button style={chipBtn} type="button" onClick={() => { setBrand(siteData.title.split(/[｜|–—|-]/)[0].trim()); }}>
-                          設為品牌名稱：{siteData.title.split(/[｜|–—|-]/)[0].trim()}
-                        </button>
-                      )}
-                      {siteData.kwMeta && (
-                        <button style={chipBtn} type="button" onClick={() => setKw(siteData.kwMeta!.split(",").slice(0, 3).join("|"))}>
-                          套用關鍵字 meta
-                        </button>
-                      )}
+          {/* ── A. 關鍵字找尋器 ── */}
+          <div style={{ gridColumn: "1/-1", border: "1.5px solid #d5dbe0", borderRadius: 12, padding: "14px 16px" }}>
+            <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 10, color: "#459592" }}>🔍 從官網與網路討論找關鍵字</div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" as const, marginBottom: 8 }}>
+              <input
+                style={{ ...inputStyle, flex: 1, minWidth: 200, fontSize: 14 }}
+                placeholder="輸入品牌官網網址，例如 https://example.com"
+                value={siteUrl}
+                onChange={e => setSiteUrl(e.target.value)}
+                onKeyDown={e => { if (e.key === "Enter") fetchSite() }}
+              />
+              <button style={{ ...btnAlt, minHeight: 44, whiteSpace: "nowrap" as const }} type="button" onClick={fetchSite} disabled={siteLoading}>
+                {siteLoading ? "載入中…" : "抓取官網"}
+              </button>
+            </div>
+            {siteErr && <div style={{ color: "#c0392b", fontSize: 13, marginBottom: 8 }}>{siteErr}</div>}
+            <textarea
+              style={{ ...inputStyle, width: "100%", fontSize: 13, resize: "vertical", minHeight: 72 }}
+              rows={3}
+              placeholder="官網抓下來的文字會出現在這裡（也可以直接貼上官網內容）"
+              value={siteText}
+              onChange={e => setSiteText(e.target.value)}
+            />
+            <div style={{ marginTop: 8, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" as const }}>
+              <button style={btnAlt} type="button" onClick={runFinder} disabled={finderLoading}>
+                {finderLoading ? "查詢中…" : "找出關鍵字"}
+              </button>
+              {finderMsg.text && <span style={{ fontSize: 13, fontWeight: 700, color: finderMsg.ok ? "#459592" : "#c0392b" }}>{finderMsg.text}</span>}
+            </div>
+
+            {/* Finder Result */}
+            {finderResult && (
+              <div style={{ marginTop: 12 }}>
+                {(["brand", "product", "exclude"] as const).map(grpKey => {
+                  const titles = { brand: "品牌字（以 | 合併為主體）", product: "產品／服務字", exclude: "建議排除字（!）" }
+                  const items = finderResult[grpKey]
+                  const checked = grpKey === "brand" ? brandChecked : grpKey === "product" ? productChecked : excludeChecked
+                  const setChecked = grpKey === "brand" ? setBrandChecked : grpKey === "product" ? setProductChecked : setExcludeChecked
+                  const extraVal = grpKey === "brand" ? brandExtra : grpKey === "product" ? productExtra : excludeExtra
+                  const setExtraVal = grpKey === "brand" ? setBrandExtra : grpKey === "product" ? setProductExtra : setExcludeExtra
+                  const extras = grpKey === "brand" ? extraBrands : grpKey === "product" ? extraProducts : extraExcludes
+                  const setExtras = grpKey === "brand" ? setExtraBrands : grpKey === "product" ? setExtraProducts : setExtraExcludes
+                  return (
+                    <div key={grpKey} style={{ marginBottom: 10, border: "1px solid #e5e9ed", borderRadius: 8, padding: "10px 12px" }}>
+                      <div style={{ fontWeight: 800, fontSize: 13, marginBottom: 8 }}>{titles[grpKey]}</div>
+                      <div style={{ display: "flex", flexWrap: "wrap" as const, gap: 6 }}>
+                        {items.map(item => (
+                          <label key={item.w} title={item.why} style={rowStyle}>
+                            <input type="checkbox" style={cbStyle}
+                              checked={checked.includes(item.w)}
+                              onChange={e => setChecked(prev => e.target.checked ? [...prev, item.w] : prev.filter(x => x !== item.w))}
+                            />
+                            <span style={{ fontSize: 14 }}>{item.w}</span>
+                            <small style={{ color: "#888", fontSize: 12 }}>{item.source}</small>
+                          </label>
+                        ))}
+                        {extras.map(w => (
+                          <label key={w} style={rowStyle}>
+                            <input type="checkbox" style={cbStyle}
+                              checked={checked.includes(w)}
+                              onChange={e => { setChecked(prev => e.target.checked ? [...prev, w] : prev.filter(x => x !== w)); if (!e.target.checked) setExtras(prev => prev.filter(x => x !== w)) }}
+                            />
+                            <span style={{ fontSize: 14 }}>{w}</span>
+                            <small style={{ color: "#888", fontSize: 12 }}>自訂</small>
+                          </label>
+                        ))}
+                      </div>
+                      <div style={{ marginTop: 8, display: "flex", gap: 6 }}>
+                        <input style={{ ...inputStyle, fontSize: 13, flex: 1 }} placeholder={`自行加入${titles[grpKey].slice(0, 4)}`}
+                          value={extraVal} onChange={e => setExtraVal(e.target.value)}
+                          onKeyDown={e => { if (e.key === "Enter" && extraVal.trim()) { const w = extraVal.trim(); setExtras(prev => [...prev, w]); setChecked(prev => [...prev, w]); setExtraVal("") } }}
+                        />
+                        <button style={{ ...btnAlt, minHeight: 36, fontSize: 13 }} type="button" onClick={() => { if (!extraVal.trim()) return; const w = extraVal.trim(); setExtras(prev => [...prev, w]); setChecked(prev => [...prev, w]); setExtraVal("") }}>加入</button>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )
+                })}
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" as const }}>
+                  <label style={rowStyle}>
+                    <span style={{ fontWeight: 700, fontSize: 13 }}>產品字用法：</span>
+                    <select style={{ ...inputStyle, fontSize: 13, minHeight: 36 }} value={productMode} onChange={e => setProductMode(e.target.value as "and" | "or")}>
+                      <option value="and">需與品牌同時出現（&）</option>
+                      <option value="or">單獨提到也算（|）</option>
+                    </select>
+                  </label>
+                  <button style={btnMain} type="button" onClick={buildBoolSyntax}>組成布林語法</button>
+                </div>
               </div>
             )}
           </div>
 
-          {/* 關鍵字 */}
+          {/* ── E. 關鍵字編輯器 ── */}
           <div style={{ gridColumn: "1/-1" }}>
             <label style={labelStyle}>
               KEYPO 查詢關鍵字（布林語法）
               <small style={{ color: "#5d676d", fontWeight: 500 }}>報告所有數據都用這組關鍵字查詢</small>
             </label>
             <textarea
+              ref={kwRef}
               style={{ ...inputStyle, width: "100%", fontFamily: "ui-monospace,Menlo,monospace", resize: "vertical", marginTop: 5 }}
-              rows={3} value={kw} onChange={e => { setKw(e.target.value); const e2 = localCheck(e.target.value.trim()); setKwMsg({ text: e2, ok: !e2 }) }}
+              rows={3} value={kw}
+              onChange={e => handleKwChange(e.target.value)}
               spellCheck={false}
             />
+            {/* operator chips */}
             <div style={{ display: "flex", flexWrap: "wrap" as const, gap: 6, margin: "8px 0" }}>
-              {["| 或", "& 且", "! 排除", "( ) 群組", " ~3 鄰近", "? 一字", "* 0-5字"].map(sym => (
-                <button key={sym} type="button" style={chipBtn} onClick={() => {
-                  const v = sym.trim()
-                  setKw(prev => prev + (v === "( ) 群組" ? "()" : v))
-                }}>{sym}</button>
+              {["| 或", "& 且", "! 排除", "~3 鄰近", "? 一字", "* 0-5字"].map(sym => (
+                <button key={sym} type="button" style={chipBtn} onClick={() => setKw(prev => prev + sym.split(" ")[0])}>{sym}</button>
               ))}
+              {/* E: ( ) 群組 wraps selection */}
+              <button type="button" style={chipBtn} onClick={() => {
+                const el = kwRef.current
+                if (!el) return
+                const start = el.selectionStart ?? 0, end = el.selectionEnd ?? 0
+                if (start !== end) {
+                  const sel = kw.slice(start, end)
+                  setKw(kw.slice(0, start) + "(" + sel + ")" + kw.slice(end))
+                } else {
+                  setKw(prev => prev + "()")
+                }
+              }}>( ) 群組</button>
             </div>
-            {/* AI 自然語言轉換 */}
-            <div style={{ marginBottom: 6 }}>
-              <button style={{ ...chipBtn, background: "#2d2d2d", color: "#FFD60A", borderColor: "#2d2d2d" }} type="button" onClick={() => setShowNL(v => !v)}>
+
+            {/* E: collapsible rules */}
+            <details style={{ marginBottom: 8, border: "1px solid #d5dbe0", borderRadius: 8, padding: "6px 10px" }}>
+              <summary style={{ fontWeight: 700, fontSize: 13, cursor: "pointer", color: "#459592" }}>語法規則（KEYPO 5.0）</summary>
+              <table style={{ width: "100%", borderCollapse: "collapse" as const, fontSize: 13, marginTop: 8 }}>
+                <tbody>
+                  {[
+                    ["| & ! ()", "OR、AND、NOT、群組優先"],
+                    ["(A B ~N)", "A 與 B 相距 N 字詞內（預設 20）"],
+                    ["? 與 *", "? 剛好 1 字；* 為 0～5 字；不能放開頭或結尾；不能混用"],
+                    ["\\符號", "要查符號本身時在前面加 \\，例如 H\\&M"],
+                    ["大小寫", "英文不分大小寫；全形半形視為不同字元"],
+                    ["排除多詞", "!(A|B|C) 或 !A!B!C；不可寫 !(A!B!C)"],
+                    ["建議結構", "(品牌|簡稱)!(雜訊)"],
+                  ].map(([rule, desc]) => (
+                    <tr key={rule} style={{ borderBottom: "1px solid #eef1f4" }}>
+                      <td style={{ padding: "5px 8px", fontFamily: "monospace", fontWeight: 700, whiteSpace: "nowrap", color: "#459592" }}>{rule}</td>
+                      <td style={{ padding: "5px 8px", color: "#555" }}>{desc}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </details>
+
+            {/* D: NL 轉換 */}
+            <div style={{ marginBottom: 8 }}>
+              <button style={{ ...chipBtn, background: "#2d2d2d", color: "#FFD60A", borderColor: "#2d2d2d" }} type="button" onClick={() => { setShowNL(v => !v); setTrResult(null) }}>
                 ✨ 自然語言轉換
               </button>
               {showNL && (
-                <div style={{ marginTop: 8, display: "flex", gap: 8, alignItems: "flex-start" }}>
-                  <textarea
-                    style={{ ...inputStyle, flex: 1, fontSize: 14, minHeight: 44, resize: "vertical" }}
-                    rows={2}
-                    placeholder="輸入品牌描述，例如：髮基因洗髮精，包含品牌英文名 UraniQ"
-                    value={nlText}
-                    onChange={e => setNlText(e.target.value)}
-                  />
-                  <button style={{ ...btnAlt, minHeight: 44, whiteSpace: "nowrap" as const }} type="button" onClick={translateKw} disabled={nlLoading}>
-                    {nlLoading ? "轉換中…" : "轉換"}
-                  </button>
+                <div style={{ marginTop: 8 }}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                    <textarea
+                      style={{ ...inputStyle, flex: 1, fontSize: 14, minHeight: 44, resize: "vertical" }}
+                      rows={2} placeholder="例如：髮基因洗髮精，包含品牌英文名 UraniQ"
+                      value={trDesc} onChange={e => setTrDesc(e.target.value)}
+                    />
+                    <button style={{ ...btnAlt, minHeight: 44, whiteSpace: "nowrap" as const }} type="button" onClick={() => runTranslate()} disabled={trLoading}>
+                      {trLoading ? "轉譯中…" : "轉換"}
+                    </button>
+                  </div>
+                  {trResult && (
+                    <div style={{ marginTop: 10, background: "#eef1f4", borderRadius: 10, padding: "12px 14px", fontSize: 14 }}>
+                      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>建議的布林語法</div>
+                      <code style={{ display: "block", background: "#fff", padding: "6px 10px", borderRadius: 6, fontFamily: "monospace", marginBottom: 6, wordBreak: "break-all" }}>{trResult.q}</code>
+                      {trResult.err ? (
+                        <span style={{ color: "#c0392b", fontWeight: 700 }}>語法仍有問題：{trResult.err}，請手動調整</span>
+                      ) : trResult.total != null ? (
+                        <span style={{ color: "#459592", fontWeight: 700 }}>語法正確，期間內命中 {fmt(trResult.total)} 則</span>
+                      ) : null}
+                      {trResult.explain.length > 0 && (
+                        <ul style={{ margin: "8px 0 8px 16px", padding: 0 }}>
+                          {trResult.explain.map((t, i) => <li key={i} style={{ marginBottom: 3 }}>{t}</li>)}
+                        </ul>
+                      )}
+                      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                        <button style={btnMain} type="button" onClick={applyTr}>套用到關鍵字</button>
+                        <button style={btnAlt} type="button" onClick={() => { setTrDesc(trDesc + "\n（請換一種寫法，涵蓋更多同義詞或更精準的排除）"); runTranslate() }}>換個寫法</button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
+
+            {/* B: Noise check button + syntax check */}
             <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" as const }}>
               <button style={btnAlt} type="button" onClick={checkKw}>檢查語法與命中數</button>
+              <button style={{ ...btnAlt, background: "#555" }} type="button" onClick={runNoise} disabled={noiseLoading}>
+                {noiseLoading ? "檢查中…" : "雜訊檢查"}
+              </button>
               {kwMsg.text && <span style={{ fontSize: 14, fontWeight: 700, color: kwMsg.ok ? "#459592" : "#c0392b" }}>{kwMsg.text}</span>}
             </div>
+            {exclAcctNote && <div style={{ marginTop: 6, fontSize: 13, color: "#5d676d", fontWeight: 500 }}>{exclAcctNote}</div>}
+
+            {/* B: Noise result */}
+            {showNoiseOut && (
+              <div style={{ marginTop: 10, background: "#fafafa", border: "1.5px solid #d5dbe0", borderRadius: 10, padding: "14px 16px" }}>
+                <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 10 }}>
+                  抽查 {noiseArts.length} 篇主文：約 {noiseArts.length - new Set([...noiseAI.flatMap(n => n.ids), ...noiseOv.filter((_, j) => noiseOvChecked[j]).flatMap(o => o.ids)]).size} 篇與品牌相關
+                </div>
+                {noiseOv.length > 0 && (
+                  <div style={{ marginBottom: 10 }}>
+                    <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6, color: "#555" }}>程式比對：包住關鍵字的詞</div>
+                    {noiseOv.slice(0, 12).map((o, j) => (
+                      <div key={j} style={{ marginBottom: 4 }}>
+                        <label style={rowStyle}>
+                          <input type="checkbox" style={cbStyle} checked={noiseOvChecked[j] || false} onChange={e => setNoiseOvChecked(prev => { const a = [...prev]; a[j] = e.target.checked; return a })} />
+                          <span style={{ fontFamily: "monospace", fontWeight: 700 }}>{o.v}</span>
+                          <small style={{ color: "#888" }}>{o.ids.length} 篇</small>
+                        </label>
+                        <div style={{ marginLeft: 32, fontSize: 12, color: "#666" }}>
+                          {o.ids.slice(0, 3).map(i => {
+                            const art = noiseArts[i]; if (!art) return null
+                            const link = /^https:\/\//.test(art.link || "") ? art.link : null
+                            const title = String(art.title || "").slice(0, 60)
+                            return link ? <a key={i} href={link} target="_blank" rel="noopener" style={{ display: "block", color: "#459592" }}>{title}</a> : <span key={i} style={{ display: "block" }}>{title}</span>
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {noiseAI.map((n, j) => (
+                  <div key={j} style={{ marginBottom: 10, border: "1px solid #e5e9ed", borderRadius: 8, padding: "8px 10px" }}>
+                    <label style={rowStyle}>
+                      <input type="checkbox" style={cbStyle} checked={noiseJChecked[j] || false} onChange={e => setNoiseJChecked(prev => { const a = [...prev]; a[j] = e.target.checked; return a })} />
+                      <span style={{ fontWeight: 800 }}>{n.label}</span>
+                      <small style={{ color: "#666", fontWeight: 400 }}>排除：{[...(n.terms || []), ...(n.accounts || []).map(a => "帳號 " + a)].join("、")}</small>
+                    </label>
+                    <div style={{ marginLeft: 32, fontSize: 13, color: "#555", marginBottom: 4 }}>{n.reason}</div>
+                    <div style={{ marginLeft: 32, fontSize: 12, color: "#666" }}>
+                      {(n.ids || []).slice(0, 3).map(i => {
+                        const art = noiseArts[i]; if (!art) return null
+                        const link = /^https:\/\//.test(art.link || "") ? art.link : null
+                        const title = String(art.title || "").slice(0, 60)
+                        return link ? <a key={i} href={link} target="_blank" rel="noopener" style={{ display: "block", color: "#459592" }}>{title}</a> : <span key={i} style={{ display: "block" }}>{title}</span>
+                      })}
+                    </div>
+                  </div>
+                ))}
+                {noiseNote && <div style={{ fontSize: 13, color: "#555", margin: "8px 0" }}>{noiseNote}</div>}
+                {(noiseAI.length > 0 || noiseOv.length > 0) && (
+                  <button style={btnMain} type="button" onClick={applyNoise}>套用勾選的排除</button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* 日期 */}
@@ -478,13 +859,13 @@ export default function HomePage() {
             <input type="date" style={inputStyle} value={ed} onChange={e => setEd(e.target.value)} required />
           </label>
 
-          {/* 資料來源 */}
+          {/* F3: 資料來源 checkboxes 22×22 */}
           <div style={{ gridColumn: "1/-1" }}>
             <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>資料來源</div>
             <div style={{ display: "flex", flexWrap: "wrap" as const, gap: "8px 16px" }}>
               {(["NEWS", "SM", "BBS", "BLOG"] as const).map(s => (
-                <label key={s} style={{ display: "flex", flexDirection: "row" as const, alignItems: "center", gap: 8, fontWeight: 500, cursor: "pointer" }}>
-                  <input type="checkbox" checked={srcs[s]} onChange={e => setSrcs(prev => ({ ...prev, [s]: e.target.checked }))} style={{ width: 20, height: 20 }} />
+                <label key={s} style={rowStyle}>
+                  <input type="checkbox" checked={srcs[s]} onChange={e => setSrcs(prev => ({ ...prev, [s]: e.target.checked }))} style={cbStyle} />
                   {({ NEWS: "新聞", SM: "社群", BBS: "討論區", BLOG: "部落格" })[s]}
                 </label>
               ))}
@@ -513,57 +894,27 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* AI 功能區 */}
-        {ranOnce && (
-          <div style={{ marginTop: 16, background: "#fff", borderRadius: 12, padding: "16px 20px", boxShadow: "0 4px 18px rgba(0,0,0,.08)" }}>
-            <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 12 }}>✨ AI 輔助分析</div>
-            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" as const, marginBottom: 12 }}>
-              {storedOverlaps.length > 0 && (
-                <button style={btnAlt} type="button" onClick={analyzeNoise} disabled={aiRunning === "noise"}>
-                  {aiRunning === "noise" ? "分析中…" : `AI 分析雜訊（${storedOverlaps.length} 個詞）`}
-                </button>
-              )}
-              {storedPeaks.length > 0 && (
-                <button style={{ ...btnAlt, background: "#459592" }} type="button" onClick={annotatePeaks} disabled={aiRunning === "annotate"}>
-                  {aiRunning === "annotate" ? "標注中…" : `AI 標注峰值（${storedPeaks.length} 個）`}
-                </button>
-              )}
+        {/* F2: report header */}
+        {reportHeader && (
+          <div style={{ marginTop: 12, padding: "10px 16px", background: "#fff", borderRadius: 8, fontSize: 13, color: "#5d676d", fontWeight: 500, border: "1px solid #d5dbe0" }}>
+            {reportHeader}
+          </div>
+        )}
+
+        {/* B4: ovwarn */}
+        {ovwarn.length > 0 && (
+          <div style={{ marginTop: 12, background: "#fffbe6", border: "1.5px solid #FFD60A", borderRadius: 10, padding: "14px 16px" }}>
+            <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 8 }}>⚠️ 關鍵字可能抓到雜訊：主文裡有這些「包住關鍵字」的詞，意思可能和品牌無關</div>
+            <div style={{ display: "flex", flexWrap: "wrap" as const, gap: 8, marginBottom: 10 }}>
+              {ovwarn.map((o, j) => (
+                <label key={j} style={rowStyle}>
+                  <input type="checkbox" style={cbStyle} checked={ovChecked[j] || false} onChange={e => setOvChecked(prev => { const a = [...prev]; a[j] = e.target.checked; return a })} />
+                  <span style={{ fontFamily: "monospace", fontWeight: 700 }}>{o.v}</span>
+                  <small style={{ color: "#888" }}>{o.ids.length} 篇</small>
+                </label>
+              ))}
             </div>
-
-            {/* 雜訊結果 */}
-            {noiseResult.length > 0 && (
-              <div style={{ marginBottom: 12 }}>
-                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>雜訊分析結果</div>
-                <div style={{ display: "flex", flexWrap: "wrap" as const, gap: 8 }}>
-                  {noiseResult.map((item, i) => (
-                    <div key={i} style={{ padding: "6px 12px", borderRadius: 8, background: item.noise ? "#ffeaea" : "#eafaf1", border: `1.5px solid ${item.noise ? "#c0392b" : "#27ae60"}`, fontSize: 13 }}>
-                      <span style={{ fontWeight: 800, color: item.noise ? "#c0392b" : "#27ae60" }}>{item.noise ? "✕ 雜訊" : "✓ 有效"}</span>
-                      {" "}「{item.term}」— {item.reason}
-                      {item.noise && (
-                        <button
-                          style={{ marginLeft: 8, fontSize: 12, background: "#c0392b", color: "#fff", border: 0, borderRadius: 5, padding: "2px 7px", cursor: "pointer" }}
-                          onClick={() => setKw(prev => prev.includes("!(" + item.term) ? prev : prev + "!(" + item.term + ")")}
-                        >加入排除</button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* 峰值標注結果 */}
-            {annotations.length > 0 && (
-              <div>
-                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>峰值原因推測</div>
-                <div style={{ display: "grid", gap: 6 }}>
-                  {annotations.map((a, i) => (
-                    <div key={i} style={{ padding: "6px 12px", borderRadius: 8, background: "#f0f8f8", border: "1.5px solid #459592", fontSize: 13 }}>
-                      <span style={{ fontWeight: 700, color: "#459592" }}>{a.label}</span>　{a.reason}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            <button style={btnMain} type="button" onClick={applyOvwarnAndRegenerate}>排除勾選的詞並重新產生</button>
           </div>
         )}
 
@@ -588,11 +939,7 @@ export default function HomePage() {
               <div key={i}>
                 <div style={{ fontSize: 13, color: "#5d676d", marginBottom: -14 }}>第 {i + 1} 頁</div>
                 <div className="frame">
-                  <div
-                    className="slide"
-                    style={{ background: s.bg }}
-                    dangerouslySetInnerHTML={{ __html: s.html }}
-                  />
+                  <div className="slide" style={{ background: s.bg }} dangerouslySetInnerHTML={{ __html: s.html }} />
                 </div>
               </div>
             ))}
@@ -603,7 +950,6 @@ export default function HomePage() {
   )
 }
 
-/* styles */
 const labelStyle: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 5, fontWeight: 700, fontSize: 14 }
 const inputStyle: React.CSSProperties = { font: "inherit", fontSize: 16, padding: "10px 12px", border: "1.5px solid #d5dbe0", borderRadius: 9, background: "#eef1f4", color: "#15191c", minHeight: 44 }
 const btnMain: React.CSSProperties = { font: "inherit", fontWeight: 700, minHeight: 46, padding: "0 22px", borderRadius: 10, border: 0, cursor: "pointer", background: "#459592", color: "#fff" }
