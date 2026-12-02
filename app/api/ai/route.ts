@@ -31,9 +31,13 @@ async function ai(prompt: string, system: string): Promise<string> {
     system,
     messages: [{ role: "user", content: prompt }],
   })
-  const content = msg.content[0]
-  if (content.type !== "text") throw new Error("AI 回傳格式錯誤")
-  return content.text
+  // find text block (may not be first if model includes thinking blocks)
+  const textBlock = msg.content.find(c => c.type === "text")
+  if (!textBlock || textBlock.type !== "text") {
+    const types = msg.content.map(c => c.type).join(",") || "empty"
+    throw new Error(`AI 無法產生文字回應（${types}）`)
+  }
+  return textBlock.text
 }
 
 export async function POST(req: NextRequest) {
