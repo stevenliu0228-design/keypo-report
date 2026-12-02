@@ -9,7 +9,13 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
+    "@auth/core": "^0.41.3",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "cheerio": "^1.2.0",
     "next": "16.4.6",
+    "next-auth": "^5.0.0-beta.32",
+    "pptxgenjs": "^3.12.0",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
