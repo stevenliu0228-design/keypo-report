@@ -39,7 +39,14 @@ async function apiCall(tool: string, input: object): Promise<unknown> {
     body: JSON.stringify({ tool, input }),
   })
   const data = await r.json()
-  if (!r.ok) throw new Error(data?.error?.message || "API 錯誤")
+  if (!r.ok) {
+    const code = data?.error?.code || ""
+    const msg = data?.error?.message || "API 錯誤"
+    if (r.status === 401) throw new Error("登入已過期，請重新整理頁面後再登入")
+    if (r.status === 429) throw new Error("KEYDATA 請求過於頻繁，請稍後再試（" + msg + "）")
+    if (r.status === 502) throw new Error("KEYDATA 資料來源暫時無法連線，請稍後重試（" + msg + "）")
+    throw new Error(code ? `[${code}] ${msg}` : msg)
+  }
   return data
 }
 
@@ -56,6 +63,13 @@ export default function HomePage() {
   const [ranOnce, setRanOnce] = useState(false)
   const deckRef = useRef<HTMLDivElement>(null)
 
+  // /api/site state
+  const [siteUrl, setSiteUrl] = useState("")
+  const [showSite, setShowSite] = useState(false)
+  const [siteLoading, setSiteLoading] = useState(false)
+  const [siteData, setSiteData] = useState<{ title: string; desc: string; headings: string[]; kwMeta: string } | null>(null)
+  const [siteErr, setSiteErr] = useState("")
+
   // AI 功能 state
   const [nlText, setNlText] = useState("")
   const [showNL, setShowNL] = useState(false)
@@ -66,6 +80,26 @@ export default function HomePage() {
   const [noiseResult, setNoiseResult] = useState<{ term: string; noise: boolean; reason: string }[]>([])
   const [annotations, setAnnotations] = useState<{ label: string; reason: string }[]>([])
   const [aiRunning, setAiRunning] = useState<string | null>(null)
+
+  // draft auto-restore on mount
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("keypo-draft")
+      if (!raw) return
+      const d = JSON.parse(raw) as { brand?: string; kw?: string; sd?: string; ed?: string; srcs?: typeof srcs }
+      if (d.brand) setBrand(d.brand)
+      if (d.kw) setKw(d.kw)
+      if (d.sd) setSd(d.sd)
+      if (d.ed) setEd(d.ed)
+      if (d.srcs) setSrcs(d.srcs)
+    } catch {}
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // draft auto-save on change
+  useEffect(() => {
+    try { localStorage.setItem("keypo-draft", JSON.stringify({ brand, kw, sd, ed, srcs })) } catch {}
+  }, [brand, kw, sd, ed, srcs])
 
   // resize slides to fit container
   useEffect(() => {
@@ -92,6 +126,27 @@ export default function HomePage() {
   }, [slides])
 
   const searchType = Object.entries(srcs).filter(([, v]) => v).map(([k]) => k).join(",") || "NEWS,SM,BBS,BLOG"
+
+  async function analyzeSite() {
+    if (!siteUrl.trim()) return
+    setSiteLoading(true); setSiteData(null); setSiteErr("")
+    try {
+      const r = await fetch("/api/site", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: siteUrl }),
+      })
+      const data = await r.json()
+      if (!r.ok) { setSiteErr(data?.error?.message || "無法載入網站"); setSiteLoading(false); return }
+      setSiteData(data)
+      // Auto-fill brand name from title if brand is still default
+      if (data.title) {
+        const shortTitle = data.title.split(/[｜|–—|-]/)[0].trim()
+        if (shortTitle && !brand) setBrand(shortTitle)
+      }
+    } catch (e) { setSiteErr(String((e as Error).message)) }
+    setSiteLoading(false)
+  }
 
   async function translateKw() {
     if (!nlText.trim()) return
@@ -262,7 +317,11 @@ export default function HomePage() {
 
       setRanOnce(true)
     } catch (e) {
-      addStep("失敗：" + String((e as Error).message), "err")
+      const msg = String((e as Error).message)
+      const hint = msg.includes("登入") ? " → 請重新整理頁面" :
+        msg.includes("頻繁") ? " → 請等 30 秒後重試" :
+        msg.includes("連線") ? " → 請確認網路後重試" : ""
+      addStep("失敗：" + msg + hint, "err")
     }
     setRunning(false)
   }
@@ -319,6 +378,50 @@ export default function HomePage() {
             品牌顯示名稱 <small style={{ color: "#5d676d", fontWeight: 500 }}>放在封面與標題</small>
             <input style={inputStyle} value={brand} onChange={e => setBrand(e.target.value)} placeholder="品牌名稱" required />
           </label>
+
+          {/* 網站分析 */}
+          <div style={{ gridColumn: "1/-1" }}>
+            <button style={{ ...chipBtn, background: "#2d2d2d", color: "#FFD60A", borderColor: "#2d2d2d" }} type="button" onClick={() => { setShowSite(v => !v); setSiteData(null); setSiteErr("") }}>
+              🌐 從品牌官網取得資訊
+            </button>
+            {showSite && (
+              <div style={{ marginTop: 10 }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <input
+                    style={{ ...inputStyle, flex: 1, fontSize: 14 }}
+                    placeholder="輸入品牌官網網址，例如 https://example.com"
+                    value={siteUrl}
+                    onChange={e => setSiteUrl(e.target.value)}
+                    onKeyDown={e => { if (e.key === "Enter") analyzeSite() }}
+                  />
+                  <button style={{ ...btnAlt, minHeight: 44, whiteSpace: "nowrap" as const }} type="button" onClick={analyzeSite} disabled={siteLoading}>
+                    {siteLoading ? "載入中…" : "分析"}
+                  </button>
+                </div>
+                {siteErr && <div style={{ color: "#c0392b", fontSize: 13, marginTop: 6 }}>{siteErr}</div>}
+                {siteData && (
+                  <div style={{ marginTop: 10, background: "#eef1f4", borderRadius: 10, padding: "12px 14px", fontSize: 14 }}>
+                    <div><strong>標題：</strong>{siteData.title}</div>
+                    {siteData.desc && <div style={{ marginTop: 4 }}><strong>描述：</strong>{siteData.desc}</div>}
+                    {siteData.kwMeta && <div style={{ marginTop: 4 }}><strong>關鍵字 meta：</strong>{siteData.kwMeta}</div>}
+                    {siteData.headings.length > 0 && <div style={{ marginTop: 4 }}><strong>標題文字：</strong>{siteData.headings.join("、")}</div>}
+                    <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" as const }}>
+                      {siteData.title && (
+                        <button style={chipBtn} type="button" onClick={() => { setBrand(siteData.title.split(/[｜|–—|-]/)[0].trim()); }}>
+                          設為品牌名稱：{siteData.title.split(/[｜|–—|-]/)[0].trim()}
+                        </button>
+                      )}
+                      {siteData.kwMeta && (
+                        <button style={chipBtn} type="button" onClick={() => setKw(siteData.kwMeta!.split(",").slice(0, 3).join("|"))}>
+                          套用關鍵字 meta
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* 關鍵字 */}
           <div style={{ gridColumn: "1/-1" }}>

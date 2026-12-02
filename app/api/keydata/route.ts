@@ -17,6 +17,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const data = await callKeydata(tool, input || {})
+    console.log(JSON.stringify({ ts: new Date().toISOString(), type: "keydata", user: session.user?.email, tool }))
     return NextResponse.json(data)
   } catch (e: unknown) {
     const err = e as { code?: string; message?: string }

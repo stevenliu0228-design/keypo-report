@@ -58,6 +58,7 @@ export async function POST(req: NextRequest) {
   const { task, input = {} } = body
   if (!task) return NextResponse.json({ error: { code: "bad_request", message: "缺少 task" } }, { status: 400 })
 
+  console.log(JSON.stringify({ ts: new Date().toISOString(), type: "ai", user: email, task }))
   try {
     switch (task) {
       case "translate": {
