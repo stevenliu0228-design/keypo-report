@@ -505,7 +505,8 @@ export default function HomePage() {
         })
         st("ok")
       } catch (x) {
-        st("err", (x as Error).message?.includes("not_granted") ? "未允許，標註請自行填寫" : "未完成，標註請自行填寫")
+        const msg = (x as Error).message || "未完成"
+        st("err", msg.includes("not_granted") ? "未允許，標註請自行填寫" : msg)
       }
 
       // build slides

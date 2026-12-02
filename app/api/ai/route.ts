@@ -20,19 +20,34 @@ function checkRateLimit(email: string): boolean {
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
 
-async function ai(prompt: string, system: string): Promise<string> {
-  const msg = await client.messages.create({
-    model: process.env.AI_MODEL_FAST || "claude-haiku-5-5",
-    max_tokens: 1024,
-    system,
-    messages: [{ role: "user", content: prompt }],
-  })
-  const textBlock = msg.content.find(c => c.type === "text")
-  if (!textBlock || textBlock.type !== "text") {
-    const types = msg.content.map(c => c.type).join(",") || "empty"
-    throw new Error(`AI 無法產生文字回應（${types}）`)
+function cleanTitle(s: unknown): string {
+  return String(s || "").replace(/\n/g, " ").replace(/"/g, "「").slice(0, 90)
+}
+
+type ToolSchema = { type: "object"; properties: Record<string, unknown>; required: string[] }
+
+async function aiTool(toolName: string, schema: ToolSchema, prompt: string, system: string): Promise<Record<string, unknown>> {
+  const run = async () => {
+    const msg = await client.messages.create({
+      model: process.env.AI_MODEL_FAST || "claude-haiku-5-5",
+      max_tokens: 4096,
+      system,
+      tools: [{ name: toolName, description: "結構化輸出", input_schema: schema }],
+      tool_choice: { type: "tool", name: toolName },
+      messages: [{ role: "user", content: prompt }],
+    })
+    const tb = msg.content.find(c => c.type === "tool_use")
+    if (!tb || tb.type !== "tool_use") {
+      const types = msg.content.map(c => c.type).join(",") || "empty"
+      throw new Error(`AI 未產生結構化回應（${types}）`)
+    }
+    return tb.input as Record<string, unknown>
   }
-  return textBlock.text
+  try {
+    return await run()
+  } catch {
+    return await run()
+  }
 }
 
 const RULES = `KEYPO 布林語法規則（必須遵守）：
@@ -44,6 +59,87 @@ const RULES = `KEYPO 布林語法規則（必須遵守）：
 - 英文不分大小寫，全形半形視為不同字元。
 - 排除多個詞寫 !(A|B|C) 或 !A!B!C；不可寫 !(A!B!C)。
 - 建議結構：((主要詞與同義詞、簡稱、俗稱以 | 連接)&(情境詞))!(雜訊詞)。只有需要時才加情境詞。`
+
+const wordItemSchema = {
+  type: "object" as const,
+  properties: { w: { type: "string" }, source: { type: "string" }, why: { type: "string" } },
+  required: ["w", "source", "why"],
+}
+
+const SCHEMAS: Record<AITask, { name: string; schema: ToolSchema }> = {
+  translate: {
+    name: "translate_keyword",
+    schema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "KEYPO 布林關鍵字語法" },
+        explain: { type: "array", items: { type: "string" }, description: "3到5點白話說明" },
+      },
+      required: ["query", "explain"],
+    },
+  },
+  finder: {
+    name: "finder_keywords",
+    schema: {
+      type: "object",
+      properties: {
+        brand: { type: "array", items: wordItemSchema },
+        product: { type: "array", items: wordItemSchema },
+        exclude: { type: "array", items: wordItemSchema },
+      },
+      required: ["brand", "product", "exclude"],
+    },
+  },
+  noise: {
+    name: "noise_analysis",
+    schema: {
+      type: "object",
+      properties: {
+        noise: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              label: { type: "string" },
+              reason: { type: "string" },
+              terms: { type: "array", items: { type: "string" } },
+              accounts: { type: "array", items: { type: "string" } },
+              ids: { type: "array", items: { type: "integer" } },
+            },
+            required: ["label", "reason", "terms", "accounts", "ids"],
+          },
+        },
+        note: { type: "string" },
+      },
+      required: ["noise", "note"],
+    },
+  },
+  annotate: {
+    name: "annotate_report",
+    schema: {
+      type: "object",
+      properties: {
+        peaks: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { date: { type: "string" }, label: { type: "string" } },
+            required: ["date", "label"],
+          },
+        },
+        types: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { id: { type: "integer" }, label: { type: "string" } },
+            required: ["id", "label"],
+          },
+        },
+      },
+      required: ["peaks", "types"],
+    },
+  },
+}
 
 export async function POST(req: NextRequest) {
   const session = await auth()
@@ -77,12 +173,10 @@ export async function POST(req: NextRequest) {
         const prompt = `你是台灣 KEYPO 輿情系統的關鍵字設定專家。把使用者的白話需求轉成一組 KEYPO 查詢關鍵字。
 ${RULES}
 ${fix ? `上一版「${fix.q}」被系統判定語法錯誤：${fix.err}。請修正。` : ""}
-只回傳 JSON：{"query":"布林關鍵字","explain":["用一句白話說明每一段的作用，3 到 5 點"]}
+query 填布林關鍵字，explain 填 3 到 5 點白話說明（每點一句）。
 使用者需求：${desc}`
-        const result = await ai(prompt, "你是關鍵字設定專家。只回傳 JSON，不要說明。")
-        const json = result.match(/\{[\s\S]*\}/)?.[0]
-        if (!json) throw new Error("AI 回傳格式錯誤")
-        return NextResponse.json(JSON.parse(json))
+        const result = await aiTool(SCHEMAS.translate.name, SCHEMAS.translate.schema, prompt, "你是關鍵字設定專家。")
+        return NextResponse.json(result)
       }
 
       case "finder": {
@@ -97,12 +191,9 @@ ${fix ? `上一版「${fix.q}」被系統判定語法錯誤：${fix.err}。請�
 - brand：品牌字，品牌全名、簡稱、英文名、網友俗稱、常見錯字、分店或子品牌名。
 - product：產品或服務字，招牌品項、產品線、服務名稱（只列有辨識度的；泛用詞如「便當」「好吃」不要列）。
 - exclude：建議排除字，同名但無關的事物、徵才、抽獎、廣告等雜訊。
-每個詞不含空格與符號，每組最多 15 個，依重要性排序；source 填「官網」「網路討論」或「推測」。
-只回傳 JSON：{"brand":[{"w":"詞","source":"官網","why":"一句理由"}],"product":[...],"exclude":[...]}`
-        const result = await ai(prompt, "只回傳 JSON，不要說明。")
-        const json = result.match(/\{[\s\S]*\}/)?.[0]
-        if (!json) throw new Error("AI 回傳格式錯誤")
-        return NextResponse.json(JSON.parse(json))
+每個詞不含空格與符號，每組最多 15 個，依重要性排序；source 填「官網」「網路討論」或「推測」；why 填一句理由。`
+        const result = await aiTool(SCHEMAS.finder.name, SCHEMAS.finder.schema, prompt, "只回傳結構化資料，不要說明。")
+        return NextResponse.json(result)
       }
 
       case "noise": {
@@ -115,12 +206,10 @@ ${fix ? `上一版「${fix.q}」被系統判定語法錯誤：${fix.err}。請�
 任務：逐篇判斷下面每篇主文是否在講這個品牌或它的產品。特別注意「字面碰巧包含關鍵字但意思不同」的情況，例如品牌「髮基因」會被「白髮基因」「頭髮基因」「紅髮基因」包住；也注意同名的人、地、物，以及外語或香港粵語的無關討論。
 程式已找出這些「關鍵字前面多黏一個字」的詞與出現篇數，請判斷各自是不是雜訊：${JSON.stringify(ov)}
 把雜訊歸納成類型；每類給可加入 KEYPO 排除（! 後）的詞（不含空格符號，要能排除雜訊但盡量不誤刪品牌文章），必要時給要排除的帳號（格式 平台:帳號）。
-只回傳 JSON：{"noise":[{"label":"類型","reason":"一句說明","terms":["排除詞"],"accounts":[],"ids":[文章i]}],"note":"一句整體建議"}
+noise 陣列填各類型；note 填一句整體建議。
 文章：${JSON.stringify(posts)}`
-        const result = await ai(prompt, "只回傳 JSON，不要說明。")
-        const json = result.match(/\{[\s\S]*\}/)?.[0]
-        if (!json) throw new Error("AI 回傳格式錯誤")
-        return NextResponse.json(JSON.parse(json))
+        const result = await aiTool(SCHEMAS.noise.name, SCHEMAS.noise.schema, prompt, "只回傳結構化資料，不要說明。")
+        return NextResponse.json(result)
       }
 
       case "annotate": {
@@ -128,15 +217,18 @@ ${fix ? `上一版「${fix.q}」被系統判定語法錯誤：${fix.err}。請�
         const peaks = (input.peaks as { date: string; volume: number; posts: { title: string; source: string }[] }[]) || []
         const posts = (input.posts as { id: number; title: string; source: string }[]) || []
         if (!peaks.length) throw new Error("無峰值資料")
+        const cleanedPeaks = peaks.map(p => ({
+          date: p.date,
+          volume: p.volume,
+          posts: p.posts.map(x => ({ title: cleanTitle(x.title), source: x.source })),
+        }))
+        const cleanedPosts = posts.map(x => ({ id: x.id, title: cleanTitle(x.title), source: x.source }))
         const prompt = `你是台灣數位行銷代理商的社群分析師，替品牌「${brand}」的聲量報告寫簡短標註。只用給定資料，不要猜測。
-1) peaks：每個高峰日寫一個事件標註，8 到 14 個中文字，可用「\\n」分成兩行，例如「內壢店食物中毒\\n後續新聞」「上野內壢店\\n開幕情報文」。
-2) types：每篇貼文寫類型，6 到 12 個中文字，可用「\\n」分兩行，例如「食物中毒\\n後續處理新聞」「彰化店開幕\\n排隊分享文」。
-只回傳 JSON：{"peaks":[{"date":"YYYY-MM-DD","label":"..."}],"types":[{"id":0,"label":"..."}]}
-資料：${JSON.stringify({ peaks, posts })}`
-        const result = await ai(prompt, "只回傳 JSON，不要說明。")
-        const json = result.match(/\{[\s\S]*\}/)?.[0]
-        if (!json) throw new Error("AI 回傳格式錯誤")
-        return NextResponse.json(JSON.parse(json))
+1) peaks：每個高峰日寫一個事件標註，8 到 14 個中文字，可用 \\n 分成兩行，例如「護髮產品評測\\n達人推薦文」「換季掉髮問題\\n熱議討論」。
+2) types：每篇貼文寫類型，6 到 12 個中文字，可用 \\n 分兩行，例如「護髮教學\\n使用心得」「品牌活動\\n抽獎分享文」。
+資料：${JSON.stringify({ peaks: cleanedPeaks, posts: cleanedPosts })}`
+        const result = await aiTool(SCHEMAS.annotate.name, SCHEMAS.annotate.schema, prompt, "只回傳結構化資料，不要說明。")
+        return NextResponse.json(result)
       }
 
       default:
