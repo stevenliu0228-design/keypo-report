@@ -2,6 +2,17 @@
 import { useState, useEffect, useRef, useCallback } from "react"
 import { build, findPeaks, posTerms, overlaps, type SlideData, type ReportData } from "@/lib/slides"
 
+async function aiCall(task: string, input: object): Promise<unknown> {
+  const r = await fetch("/api/ai", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ task, input }),
+  })
+  const data = await r.json()
+  if (!r.ok) throw new Error(data?.error?.message || "AI 錯誤")
+  return data
+}
+
 /* helpers */
 function fmt(n: unknown) { return Number(n || 0).toLocaleString("zh-TW") }
 function localCheck(k: string) {
@@ -45,6 +56,17 @@ export default function HomePage() {
   const [ranOnce, setRanOnce] = useState(false)
   const deckRef = useRef<HTMLDivElement>(null)
 
+  // AI 功能 state
+  const [nlText, setNlText] = useState("")
+  const [showNL, setShowNL] = useState(false)
+  const [nlLoading, setNlLoading] = useState(false)
+  const [storedPosts, setStoredPosts] = useState<Post[]>([])
+  const [storedOverlaps, setStoredOverlaps] = useState<{ v: string }[]>([])
+  const [storedPeaks, setStoredPeaks] = useState<{ i: number; label: string }[]>([])
+  const [noiseResult, setNoiseResult] = useState<{ term: string; noise: boolean; reason: string }[]>([])
+  const [annotations, setAnnotations] = useState<{ label: string; reason: string }[]>([])
+  const [aiRunning, setAiRunning] = useState<string | null>(null)
+
   // resize slides to fit container
   useEffect(() => {
     const fit = () => {
@@ -70,6 +92,49 @@ export default function HomePage() {
   }, [slides])
 
   const searchType = Object.entries(srcs).filter(([, v]) => v).map(([k]) => k).join(",") || "NEWS,SM,BBS,BLOG"
+
+  async function translateKw() {
+    if (!nlText.trim()) return
+    setNlLoading(true)
+    try {
+      const r = await aiCall("translate", { text: nlText }) as { keyword: string }
+      setKw(r.keyword)
+      setShowNL(false)
+      setNlText("")
+      setKwMsg({ text: "已轉換，請確認語法後再產生報告", ok: true })
+    } catch (e) {
+      setKwMsg({ text: String((e as Error).message), ok: false })
+    }
+    setNlLoading(false)
+  }
+
+  async function analyzeNoise() {
+    if (!storedOverlaps.length || !storedPosts.length) return
+    setAiRunning("noise")
+    try {
+      const r = await aiCall("noise", {
+        terms: storedOverlaps.map(o => o.v),
+        keyword: kw,
+        posts: storedPosts.slice(0, 30),
+      }) as { items: { term: string; noise: boolean; reason: string }[] }
+      setNoiseResult(r.items || [])
+    } catch (e) {
+      setNoiseResult([{ term: "錯誤", noise: false, reason: String((e as Error).message) }])
+    }
+    setAiRunning(null)
+  }
+
+  async function annotatePeaks() {
+    if (!storedPeaks.length) return
+    setAiRunning("annotate")
+    try {
+      const r = await aiCall("annotate", { peaks: storedPeaks, brand }) as { annotations: { label: string; reason: string }[] }
+      setAnnotations(r.annotations || [])
+    } catch (e) {
+      setAnnotations([{ label: "錯誤", reason: String((e as Error).message) }])
+    }
+    setAiRunning(null)
+  }
 
   const addStep = useCallback((text: string, status: StepStatus["status"] = "run") => {
     setSteps(prev => [...prev, { text, status }])
@@ -183,10 +248,16 @@ export default function HomePage() {
       setSlides(S)
       st("ok")
 
-      // noise check hint
+      // store for AI features
       const ov = overlaps(allPosts, posTerms(k))
+      setStoredPosts(allPosts)
+      setStoredOverlaps(ov)
+      setStoredPeaks(peaks)
+      setNoiseResult([])
+      setAnnotations([])
+
       if (ov.length) {
-        addStep(`⚠️ 發現 ${ov.length} 個可能雜訊詞（${ov.slice(0, 3).map(o => o.v).join("、")}…）請用「雜訊檢查」確認`, "ok")
+        addStep(`⚠️ 發現 ${ov.length} 個可能雜訊詞（${ov.slice(0, 3).map(o => o.v).join("、")}…）可用下方「AI 分析雜訊」確認`, "ok")
       }
 
       setRanOnce(true)
@@ -268,6 +339,26 @@ export default function HomePage() {
                 }}>{sym}</button>
               ))}
             </div>
+            {/* AI 自然語言轉換 */}
+            <div style={{ marginBottom: 6 }}>
+              <button style={{ ...chipBtn, background: "#2d2d2d", color: "#FFD60A", borderColor: "#2d2d2d" }} type="button" onClick={() => setShowNL(v => !v)}>
+                ✨ 自然語言轉換
+              </button>
+              {showNL && (
+                <div style={{ marginTop: 8, display: "flex", gap: 8, alignItems: "flex-start" }}>
+                  <textarea
+                    style={{ ...inputStyle, flex: 1, fontSize: 14, minHeight: 44, resize: "vertical" }}
+                    rows={2}
+                    placeholder="輸入品牌描述，例如：髮基因洗髮精，包含品牌英文名 UraniQ"
+                    value={nlText}
+                    onChange={e => setNlText(e.target.value)}
+                  />
+                  <button style={{ ...btnAlt, minHeight: 44, whiteSpace: "nowrap" as const }} type="button" onClick={translateKw} disabled={nlLoading}>
+                    {nlLoading ? "轉換中…" : "轉換"}
+                  </button>
+                </div>
+              )}
+            </div>
             <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" as const }}>
               <button style={btnAlt} type="button" onClick={checkKw}>檢查語法與命中數</button>
               {kwMsg.text && <span style={{ fontSize: 14, fontWeight: 700, color: kwMsg.ok ? "#459592" : "#c0392b" }}>{kwMsg.text}</span>}
@@ -316,6 +407,60 @@ export default function HomePage() {
                 {s.status === "run" ? "◐ " : s.status === "ok" ? "● " : "✕ "}{s.text}
               </div>
             ))}
+          </div>
+        )}
+
+        {/* AI 功能區 */}
+        {ranOnce && (
+          <div style={{ marginTop: 16, background: "#fff", borderRadius: 12, padding: "16px 20px", boxShadow: "0 4px 18px rgba(0,0,0,.08)" }}>
+            <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 12 }}>✨ AI 輔助分析</div>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" as const, marginBottom: 12 }}>
+              {storedOverlaps.length > 0 && (
+                <button style={btnAlt} type="button" onClick={analyzeNoise} disabled={aiRunning === "noise"}>
+                  {aiRunning === "noise" ? "分析中…" : `AI 分析雜訊（${storedOverlaps.length} 個詞）`}
+                </button>
+              )}
+              {storedPeaks.length > 0 && (
+                <button style={{ ...btnAlt, background: "#459592" }} type="button" onClick={annotatePeaks} disabled={aiRunning === "annotate"}>
+                  {aiRunning === "annotate" ? "標注中…" : `AI 標注峰值（${storedPeaks.length} 個）`}
+                </button>
+              )}
+            </div>
+
+            {/* 雜訊結果 */}
+            {noiseResult.length > 0 && (
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>雜訊分析結果</div>
+                <div style={{ display: "flex", flexWrap: "wrap" as const, gap: 8 }}>
+                  {noiseResult.map((item, i) => (
+                    <div key={i} style={{ padding: "6px 12px", borderRadius: 8, background: item.noise ? "#ffeaea" : "#eafaf1", border: `1.5px solid ${item.noise ? "#c0392b" : "#27ae60"}`, fontSize: 13 }}>
+                      <span style={{ fontWeight: 800, color: item.noise ? "#c0392b" : "#27ae60" }}>{item.noise ? "✕ 雜訊" : "✓ 有效"}</span>
+                      {" "}「{item.term}」— {item.reason}
+                      {item.noise && (
+                        <button
+                          style={{ marginLeft: 8, fontSize: 12, background: "#c0392b", color: "#fff", border: 0, borderRadius: 5, padding: "2px 7px", cursor: "pointer" }}
+                          onClick={() => setKw(prev => prev.includes("!(" + item.term) ? prev : prev + "!(" + item.term + ")")}
+                        >加入排除</button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 峰值標注結果 */}
+            {annotations.length > 0 && (
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>峰值原因推測</div>
+                <div style={{ display: "grid", gap: 6 }}>
+                  {annotations.map((a, i) => (
+                    <div key={i} style={{ padding: "6px 12px", borderRadius: 8, background: "#f0f8f8", border: "1.5px solid #459592", fontSize: 13 }}>
+                      <span style={{ fontWeight: 700, color: "#459592" }}>{a.label}</span>　{a.reason}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
