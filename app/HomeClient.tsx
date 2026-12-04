@@ -545,32 +545,131 @@ export default function HomePage() {
     setTimeout(() => generate(), 100)
   }
 
+  /* ── 下載 PPT ── helpers ── */
+  function hexCol(c: string): string {
+    const m = c.match(/\d+(\.\d+)?/g)
+    if (!m) return "000000"
+    return m.slice(0, 3).map(v => (Math.round(+v) | 0).toString(16).padStart(2, "0")).join("").toUpperCase()
+  }
+
+  async function rasterEl(el: Element): Promise<string> {
+    const hel = el as HTMLElement
+    if (hel.tagName === "IMG") {
+      const img = hel as HTMLImageElement
+      try {
+        const res = await fetch(img.src)
+        const blob = await res.blob()
+        return await new Promise<string>((ok, no) => {
+          const fr = new FileReader()
+          fr.onload = () => ok(fr.result as string)
+          fr.onerror = no
+          fr.readAsDataURL(blob)
+        })
+      } catch { return img.src }
+    }
+    const svg = hel.tagName.toLowerCase() === "svg" ? hel : hel.querySelector("svg")
+    if (!svg) return ""
+    const w = +(svg.getAttribute("width") || hel.offsetWidth)
+    const h = +(svg.getAttribute("height") || hel.offsetHeight)
+    const str = new XMLSerializer().serializeToString(svg)
+    const src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(str)
+    const img = new Image()
+    img.src = src
+    await img.decode()
+    const cv = document.createElement("canvas")
+    cv.width = w * 2; cv.height = h * 2
+    const ctx = cv.getContext("2d")!
+    ctx.fillStyle = "#ffffff"
+    ctx.fillRect(0, 0, cv.width, cv.height)
+    ctx.scale(2, 2)
+    ctx.drawImage(img, 0, 0, w, h)
+    return cv.toDataURL("image/png")
+  }
+
+  function safeUrlPPT(u: string | null): string {
+    return /^https:\/\//.test(u ?? "") ? (u ?? "") : ""
+  }
+
   /* ── 下載 PPT ── */
   async function downloadPPT() {
     const slEls = deckRef.current?.querySelectorAll<HTMLElement>(".slide")
     if (!slEls?.length) return
     // @ts-expect-error pptxgenjs loaded from CDN
-    const pptx = new window.PptxGenJS()
-    pptx.defineLayout({ name: "WIDESCREEN", width: 13.33, height: 7.5 })
-    pptx.layout = "WIDESCREEN"
+    const P = new window.PptxGenJS()
+    P.layout = "LAYOUT_16x9"
+    const I = (v: number) => v / 160
+    const PT = (v: number) => v * 0.45
     for (const sl of Array.from(slEls)) {
-      const slide = pptx.addSlide()
-      const bgCol = (sl.style.background || sl.style.backgroundColor || "#F3F5F9").replace("#", "")
-      slide.background = { color: bgCol || "F3F5F9" }
-      sl.querySelectorAll<HTMLElement>("[data-k='text']").forEach(el => {
-        const st = el.style, left = parseFloat(st.left || "0") / 1600 * 13.33, top = parseFloat(st.top || "0") / 900 * 7.5
-        const w = parseFloat(st.width || "400") / 1600 * 13.33 || 4, h = parseFloat(st.height || "100") / 900 * 7.5 || 1
-        const txt = el.innerText || el.textContent || ""
-        if (!txt.trim()) return
-        const color = (st.color || "#000000").replace(/[^0-9a-fA-F]/g, "").slice(0, 6).padEnd(6, "0")
-        const fsize = Math.round(parseFloat(st.fontSize || "24") * 0.75)
-        slide.addText(txt, { x: left, y: top, w, h, fontSize: fsize, color: color || "000000", fontFace: "Microsoft JhengHei", bold: true, wrap: true })
-      })
+      const s = P.addSlide()
+      s.background = { color: hexCol(getComputedStyle(sl).backgroundColor) }
+      for (const child of Array.from(sl.children)) {
+        const el = child as HTMLElement
+        const k = el.dataset?.k
+        const isPk = el.classList.contains("pk")
+        const x = I(isPk ? el.offsetLeft - el.offsetWidth / 2 : el.offsetLeft)
+        const y = I(el.offsetTop)
+        const w = I(el.offsetWidth)
+        const h = I(el.offsetHeight)
+        const cs = getComputedStyle(el)
+        if (k === "img") {
+          const data = await rasterEl(el)
+          if (data) s.addImage({ data, x, y, w, h })
+        } else if (k === "rect") {
+          s.addShape("rect", { x, y, w, h, fill: { color: hexCol(cs.backgroundColor) }, line: { color: hexCol(cs.backgroundColor) } })
+        } else if (k === "text") {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const runs: { text: string; options: any }[] = []
+          el.childNodes.forEach(n => {
+            const t = n.textContent || ""
+            if (!t) return
+            if (n.nodeType === 1 && (n as Element).classList?.contains("ph")) return
+            const color = n.nodeType === 1 ? hexCol(getComputedStyle(n as Element).color) : hexCol(cs.color)
+            runs.push({ text: t, options: { color } })
+          })
+          if (!runs.length) runs.push({ text: " ", options: {} })
+          s.addText(runs, {
+            x, y, w: Math.max(w, 0.5), h: Math.max(h, 0.3),
+            fontFace: "Microsoft JhengHei",
+            fontSize: PT(parseFloat(cs.fontSize)),
+            bold: +cs.fontWeight >= 600,
+            align: cs.textAlign === "center" ? "center" : cs.textAlign === "right" ? "right" : "left",
+            valign: "top",
+            underline: cs.textDecorationLine.includes("underline") ? { style: "sng" } : undefined,
+            margin: 0,
+            lineSpacingMultiple: 1.15,
+          })
+        } else if (k === "table") {
+          const fs = PT(parseFloat(cs.fontSize))
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const rows = Array.from((el as HTMLTableElement).rows).map((r, ri) =>
+            Array.from(r.cells).map(c => {
+              const a = c.querySelector("a")
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              const o: Record<string, any> = {
+                bold: true, align: "center", valign: "middle",
+                fontFace: "Microsoft JhengHei", fontSize: fs,
+                border: { type: "solid", pt: 1.5, color: "000000" },
+                fill: { color: ri === 0 ? "459592" : "FFFFFF" },
+                color: ri === 0 ? "FFFFFF" : "000000",
+              }
+              if (c.colSpan > 1) o.colspan = c.colSpan
+              const href = a?.getAttribute("href") ?? null
+              if (href && safeUrlPPT(href)) o.hyperlink = { url: href }
+              return { text: (c.innerText || "").trim(), options: o }
+            })
+          )
+          s.addTable(rows, {
+            x, y, w,
+            colW: Array.from(el.querySelectorAll<HTMLElement>("col")).map(c => I(parseFloat(c.style.width))),
+            rowH: Array.from((el as HTMLTableElement).rows).map(r => I(r.offsetHeight)),
+          })
+        }
+      }
     }
     const na = +sd.slice(5, 7), nb = +ed.slice(5, 7)
     const CN = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"]
     const per = na === nb ? CN[na] + "月" : CN[na] + "-" + CN[nb] + "月"
-    await pptx.writeFile({ fileName: `${brand}_${per}_聲量分析報告.pptx` })
+    await P.writeFile({ fileName: `${brand}_${per}_聲量分析報告.pptx` })
   }
 
   const cbStyle: React.CSSProperties = { width: 22, height: 22, flex: "none", accentColor: "#459592", cursor: "pointer" }
