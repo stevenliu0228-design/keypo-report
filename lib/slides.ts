@@ -18,7 +18,7 @@ export interface ReportData {
   hk: { name: string; font_size?: number; value?: number }[]
   se: { date: string[]; series: { key: string; g: number[]; t: number; pc: number }[] }
   ip: InteractionPower
-  peaks: { i: number; label: string }[]
+  peaks: { i: number; label: string; url?: string }[]
 }
 
 interface Post {
@@ -221,7 +221,7 @@ export function build(D: ReportData): SlideData[] {
   let pks = ""
   D.peaks.forEach(p => {
     const [x, y] = lc.pos(p.i, (v.series[0]?.g || [])[p.i] || 0)
-    pks += `<div data-k="text" class="pk" contenteditable style="left:${220 + x}px;top:${135 + y - 75}px;width:220px">${esc(p.label)}</div>`
+    pks += `<div data-k="text" class="pk" contenteditable${p.url ? ` data-href="${esc(p.url)}"` : ""} style="left:${220 + x}px;top:${135 + y - 75}px;width:220px">${esc(p.label)}</div>`
   })
   S.push({ bg: "#F3F5F9", html: `${bg()}${ttl("期間討論篇數")}${logo(false)}<div data-k="img" class="chartbox" style="left:220px;top:135px;width:1115px;height:565px">${lc.svg}</div>${pks}${note(smp, 220, 850, 22)}<div data-k="text" style="left:920px;top:790px;font-size:62px;font-weight:900">總討論則數</div><div data-k="text" contenteditable style="left:1265px;top:762px;font-size:96px;font-weight:900;color:#FFD60A;border-bottom:5px solid #FFD60A;line-height:1.1">${fmt(v.total)}則</div>` })
 
@@ -274,7 +274,7 @@ export function build(D: ReportData): SlideData[] {
     if (i < 0) return
     const m = Math.max(...sc.map(([k]) => ser(k).g[i] || 0))
     const [x, y] = sl.pos(i, m)
-    spk += `<div data-k="text" class="pk" contenteditable style="left:${255 + x}px;top:${262 + y - 75}px;width:220px">${esc(p.label)}</div>`
+    spk += `<div data-k="text" class="pk" contenteditable${p.url ? ` data-href="${esc(p.url)}"` : ""} style="left:${255 + x}px;top:${262 + y - 75}px;width:220px">${esc(p.label)}</div>`
   })
   S.push({ bg: "#F3F5F9", html: `${bg()}${ttl("網路好感度偵測", 55)}${logo(false)}<div data-k="img" class="chartbox" style="left:255px;top:262px;width:1138px;height:548px">${sl.svg}</div>${spk}` })
 

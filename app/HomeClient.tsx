@@ -467,7 +467,7 @@ export default function HomePage() {
 
       // find peaks
       const rawPeaks = findPeaks(vt.date, vt.series[0]?.g || [])
-      const peaks = rawPeaks.map(p => ({ i: p.i, label: vt.date[p.i]?.slice(5).replace("-", "/") + "\n高峰" }))
+      const peaks: { i: number; label: string; url?: string }[] = rawPeaks.map(p => ({ i: p.i, label: vt.date[p.i]?.slice(5).replace("-", "/") + "\n高峰" }))
 
       // fetch peak day articles for AI annotate
       st = addStep("11. 高峰日文章")
@@ -482,6 +482,9 @@ export default function HomePage() {
           } catch {}
         }
         pkWithPosts.push({ i: p.i, date: d, v: vt.series[0]?.g?.[p.i] || 0, posts: dayPosts })
+        const hit = dayPosts.find(x => /^https:\/\//.test(x.link || ""))
+        const pk = peaks.find(q => q.i === p.i)
+        if (pk && hit) pk.url = hit.link
       }
       st("ok", pkWithPosts.length + " 個高峰")
 
@@ -626,6 +629,8 @@ export default function HomePage() {
             const color = n.nodeType === 1 ? hexCol(getComputedStyle(n as Element).color) : hexCol(cs.color)
             runs.push({ text: t, options: { color } })
           })
+          const pkUrl = safeUrlPPT(el.dataset.href ?? null)
+          if (pkUrl) runs.forEach(r => { r.options.hyperlink = { url: pkUrl } })
           if (!runs.length) runs.push({ text: " ", options: {} })
           s.addText(runs, {
             x, y, w: Math.max(w, 0.5), h: Math.max(h, 0.3),
