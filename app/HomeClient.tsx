@@ -496,11 +496,15 @@ export default function HomePage() {
           brand,
           peaks: pkWithPosts.map(p => ({ date: p.date, volume: p.v, posts: p.posts.map(x => ({ title: String(x.title || "").slice(0, 90), source: x.category || x.media })) })),
           posts: uniq.map((x, id) => ({ id, title: String(x.title || "").slice(0, 120), source: x.category || x.media }))
-        }) as { peaks?: { date: string; label: string }[]; types?: { id: number; label: string }[] }
+        }) as { peaks?: { date: string; label: string; post?: number }[]; types?: { id: number; label: string }[] }
 
         ;(aiRes.peaks || []).forEach(o => {
           const p = peaks.find(q => vt.date[q.i] === o.date)
-          if (p) p.label = String(o.label || "").replace(/\\n/g, "\n")
+          if (p) {
+            p.label = String(o.label || "").replace(/\\n/g, "\n")
+            const pw = pkWithPosts.find(q => q.i === p.i)?.posts[o.post ?? -1]
+            if (pw && /^https:\/\//.test(pw.link || "")) p.url = pw.link
+          }
         })
         ;(aiRes.types || []).forEach(o => {
           const p = uniq[o.id]
@@ -1025,7 +1029,7 @@ export default function HomePage() {
 
         {/* deck */}
         {slides.length > 0 && (
-          <div ref={deckRef} style={{ display: "grid", gap: 22, paddingTop: 24 }}>
+          <div ref={deckRef} style={{ display: "grid", gap: 22, paddingTop: 24 }} onClick={e => { const t = (e.target as HTMLElement).closest<HTMLElement>(".pk[data-href]"); if (t && (e.metaKey || e.ctrlKey)) window.open(t.dataset.href, "_blank", "noopener") }}>
             <style>{`
               .frame{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.14)}
               .slide{position:absolute;left:0;top:0;width:1600px;height:900px;transform-origin:0 0;overflow:hidden;font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif;color:#000;background:#F3F5F9}

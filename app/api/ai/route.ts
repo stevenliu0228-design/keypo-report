@@ -123,8 +123,8 @@ const SCHEMAS: Record<AITask, { name: string; schema: ToolSchema }> = {
           type: "array",
           items: {
             type: "object",
-            properties: { date: { type: "string" }, label: { type: "string" } },
-            required: ["date", "label"],
+            properties: { date: { type: "string" }, label: { type: "string" }, post: { type: "integer" } },
+            required: ["date", "label", "post"],
           },
         },
         types: {
@@ -220,11 +220,11 @@ noise 陣列填各類型；note 填一句整體建議。
         const cleanedPeaks = peaks.map(p => ({
           date: p.date,
           volume: p.volume,
-          posts: p.posts.map(x => ({ title: cleanTitle(x.title), source: x.source })),
+          posts: p.posts.map((x, idx) => ({ idx, title: cleanTitle(x.title), source: x.source })),
         }))
         const cleanedPosts = posts.map(x => ({ id: x.id, title: cleanTitle(x.title), source: x.source }))
         const prompt = `你是台灣數位行銷代理商的社群分析師，替品牌「${brand}」的聲量報告寫簡短標註。只用給定資料，不要猜測。
-1) peaks：每個高峰日寫一個事件標註，8 到 14 個中文字，可用 \\n 分成兩行，例如「護髮產品評測\\n達人推薦文」「換季掉髮問題\\n熱議討論」。
+1) peaks：每個高峰日挑一篇最能代表該日高峰的文章，post 填該文章在該日 posts 陣列中的索引（從 0 開始），label 就是在描述這篇文章；標註寫成8 到 14 個中文字，可用 \\n 分成兩行，例如「護髮產品評測\\n達人推薦文」「換季掉髮問題\\n熱議討論」。
 2) types：每篇貼文寫類型，6 到 12 個中文字，可用 \\n 分兩行，例如「護髮教學\\n使用心得」「品牌活動\\n抽獎分享文」。
 資料：${JSON.stringify({ peaks: cleanedPeaks, posts: cleanedPosts })}`
         const result = await aiTool(SCHEMAS.annotate.name, SCHEMAS.annotate.schema, prompt, "只回傳結構化資料，不要說明。")
