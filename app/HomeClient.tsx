@@ -586,8 +586,10 @@ export default function HomePage() {
     const cv = document.createElement("canvas")
     cv.width = w * 2; cv.height = h * 2
     const ctx = cv.getContext("2d")!
-    ctx.fillStyle = "#ffffff"
-    ctx.fillRect(0, 0, cv.width, cv.height)
+    if (hel.classList.contains("chartbox")) {
+      ctx.fillStyle = "#ffffff"
+      ctx.fillRect(0, 0, cv.width, cv.height)
+    }
     ctx.scale(2, 2)
     ctx.drawImage(img, 0, 0, w, h)
     return cv.toDataURL("image/png")
