@@ -474,19 +474,24 @@ export default function HomePage() {
       const pkWithPosts: { i: number; date: string; v: number; posts: Post[] }[] = []
       for (const p of rawPeaks) {
         const d = vt.date[p.i]
-        let dayPosts = allPosts.filter(x => (x.published_at || "").slice(0, 10) === d).slice(0, 5)
+        const hasLink = (x: Post) => /^https:\/\//.test(x.link || "")
+        let dayPosts = allPosts.filter(x => (x.published_at || "").slice(0, 10) === d && hasLink(x))
         if (dayPosts.length < 2) {
           try {
-            const r2 = await apiCall("textlist", { ...base, start_date: d.replace(/-/g, ""), end_date: d.replace(/-/g, ""), post_type: "post", page: 1 }) as { results?: Post[] }
-            dayPosts = r2.results?.slice(0, 5) || dayPosts
+            // 不限主文：很多高峰日只有回文或分享，限主文會抓到 0 篇
+            const day = d.replace(/-/g, "")
+            const r2 = await apiCall("textlist", { ...base, start_date: day, end_date: day, page: 1 }) as { results?: Post[] }
+            dayPosts = dayPosts.concat((r2.results || []).filter(hasLink))
           } catch {}
         }
+        const eng = (x: Post) => (x.engagement?.comments || 0) + (x.engagement?.likes || 0)
+        dayPosts = [...new Map(dayPosts.map(x => [x.link, x])).values()].sort((x, y) => eng(y) - eng(x)).slice(0, 5)
         pkWithPosts.push({ i: p.i, date: d, v: vt.series[0]?.g?.[p.i] || 0, posts: dayPosts })
         const hit = dayPosts.find(x => /^https:\/\//.test(x.link || ""))
         const pk = peaks.find(q => q.i === p.i)
         if (pk && hit) pk.url = hit.link
       }
-      st("ok", pkWithPosts.length + " 個高峰")
+      st("ok", pkWithPosts.length + " 個高峰，" + peaks.filter(q => q.url).length + " 個有文章連結")
 
       // AI annotate - auto during generate (C)
       st = addStep("12. AI 標註高峰與貼文類型")
