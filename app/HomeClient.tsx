@@ -576,8 +576,8 @@ export default function HomePage() {
     }
     const svg = hel.tagName.toLowerCase() === "svg" ? hel : hel.querySelector("svg")
     if (!svg) return ""
-    const w = +(svg.getAttribute("width") || hel.offsetWidth)
-    const h = +(svg.getAttribute("height") || hel.offsetHeight)
+    const w = parseFloat(hel.style.width) || +(svg.getAttribute("width") ?? 0)
+    const h = parseFloat(hel.style.height) || +(svg.getAttribute("height") ?? 0)
     const str = new XMLSerializer().serializeToString(svg)
     const src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(str)
     const img = new Image()
@@ -615,10 +615,13 @@ export default function HomePage() {
         const el = child as HTMLElement
         const k = el.dataset?.k
         const isPk = el.classList.contains("pk")
-        const x = I(isPk ? el.offsetLeft - el.offsetWidth / 2 : el.offsetLeft)
-        const y = I(el.offsetTop)
-        const w = I(el.offsetWidth)
-        const h = I(el.offsetHeight)
+        // SVG 元素沒有 offset*，一律以 inline style（1600×900 基準）為準
+        const px = (v: string, fallback: number) => v ? parseFloat(v) : fallback
+        const wpx = px(el.style.width, el.offsetWidth)
+        const x = I(px(el.style.left, el.offsetLeft) - (isPk ? wpx / 2 : 0))
+        const y = I(px(el.style.top, el.offsetTop))
+        const w = I(wpx)
+        const h = I(px(el.style.height, el.offsetHeight))
         const cs = getComputedStyle(el)
         if (k === "img") {
           const data = await rasterEl(el)
