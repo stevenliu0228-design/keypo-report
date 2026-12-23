@@ -623,6 +623,8 @@ export default function HomePage() {
         const w = I(wpx)
         const h = I(px(el.style.height, el.offsetHeight))
         const cs = getComputedStyle(el)
+        // 直屬的 svg 只有燈泡裝飾（圖表包在 .chartbox 裡），PPT 不匯出
+        if (el.tagName.toLowerCase() === "svg") continue
         if (k === "img") {
           const data = await rasterEl(el)
           if (data) s.addImage({ data, x, y, w, h })
