@@ -1054,6 +1054,7 @@ export default function HomePage() {
               table.t td{white-space:pre-line;border:3px solid #000;text-align:center;font-weight:700;padding:6px;word-break:break-all}
               table.t a{color:#000}
               .chartbox{background:#fff;box-shadow:0 3px 10px rgba(0,0,0,.22)}
+              .pklink{width:36px;height:36px;border-radius:50%;background:#459592;color:#fff;font-size:24px;font-weight:900;line-height:36px;text-align:center;text-decoration:none}
               .pk{color:#0000EE;text-decoration:underline;font-weight:900;font-size:24px;line-height:1.25;text-align:center;white-space:pre-line;transform:translateX(-50%)}
             `}</style>
             {slides.map((s, i) => (

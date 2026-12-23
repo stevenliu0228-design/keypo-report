@@ -201,6 +201,9 @@ function tableHTML(x: number, y: number, w: number, cols: [string, number][], ro
   }).join("")}</tr>`).join("")}</tbody></table>`
 }
 
+// 網頁專用：沒有 data-k，PPT 匯出會略過
+const pkLink = (url: string | undefined, x: number, y: number) => url ? `<a class="pklink" href="${esc(url)}" target="_blank" rel="noopener" title="開啟文章" style="left:${x + 98}px;top:${y + 12}px">↗</a>` : ""
+
 export function build(D: ReportData): SlideData[] {
   const S: SlideData[] = []
   const smp = `＊以內容有提到『${D.brand}』為取樣`
@@ -222,6 +225,7 @@ export function build(D: ReportData): SlideData[] {
   D.peaks.forEach(p => {
     const [x, y] = lc.pos(p.i, (v.series[0]?.g || [])[p.i] || 0)
     pks += `<div data-k="text" class="pk" contenteditable${p.url ? ` data-href="${esc(p.url)}"` : ""} style="left:${220 + x}px;top:${135 + y - 75}px;width:220px">${esc(p.label)}</div>`
+    pks += pkLink(p.url, 220 + x, 135 + y - 75)
   })
   S.push({ bg: "#F3F5F9", html: `${bg()}${ttl("期間討論篇數")}${logo(false)}<div data-k="img" class="chartbox" style="left:220px;top:135px;width:1115px;height:565px">${lc.svg}</div>${pks}${note(smp, 220, 850, 22)}<div data-k="text" style="left:920px;top:790px;font-size:62px;font-weight:900">總討論則數</div><div data-k="text" contenteditable style="left:1265px;top:762px;font-size:96px;font-weight:900;color:#FFD60A;border-bottom:5px solid #FFD60A;line-height:1.1">${fmt(v.total)}則</div>` })
 
@@ -275,6 +279,7 @@ export function build(D: ReportData): SlideData[] {
     const m = Math.max(...sc.map(([k]) => ser(k).g[i] || 0))
     const [x, y] = sl.pos(i, m)
     spk += `<div data-k="text" class="pk" contenteditable${p.url ? ` data-href="${esc(p.url)}"` : ""} style="left:${255 + x}px;top:${262 + y - 75}px;width:220px">${esc(p.label)}</div>`
+    spk += pkLink(p.url, 255 + x, 262 + y - 75)
   })
   S.push({ bg: "#F3F5F9", html: `${bg()}${ttl("網路好感度偵測", 55)}${logo(false)}<div data-k="img" class="chartbox" style="left:255px;top:262px;width:1138px;height:548px">${sl.svg}</div>${spk}` })
 
