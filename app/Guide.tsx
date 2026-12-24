@@ -9,8 +9,8 @@ const ul: React.CSSProperties = { margin: "4px 0 0", paddingLeft: 22, listStyle:
 
 export default function Guide() {
   return (
-    <details open style={{ background: "#fff", borderRadius: 14, padding: "14px 20px", margin: "16px 0 22px", boxShadow: "0 4px 18px rgba(0,0,0,.08)", fontSize: 14, lineHeight: 1.9, color: "#15191c" }}>
-      <summary style={{ fontWeight: 900, fontSize: 18, cursor: "pointer", color: "#459592" }}>📖 操作步驟（第一次使用請先看，點這裡可收合）</summary>
+    <details style={{ background: "#fff", borderRadius: 14, padding: "14px 20px", margin: "16px 0 22px", boxShadow: "0 4px 18px rgba(0,0,0,.08)", fontSize: 14, lineHeight: 1.9, color: "#15191c" }}>
+      <summary style={{ fontWeight: 900, fontSize: 18, cursor: "pointer", color: "#459592" }}>📖 操作步驟（第一次使用請先看，點這裡展開）</summary>
 
       <div style={h}>步驟 1：輸入品牌名稱</div>
       <ul style={ul}>
@@ -19,9 +19,9 @@ export default function Guide() {
 
       <div style={h}>步驟 2：設定關鍵字（三種方式「選一種」就好）</div>
       <ul style={ul}>
-        <li><strong>方式 A｜原本就有設定好的語法：</strong>直接貼到<F>KEYPO 查詢關鍵字</F>欄位。</li>
-        <li><strong>方式 B｜從官網找：</strong>在<F>輸入品牌官網網址</F>欄貼上網址 → 按 <B>抓取官網</B> → 按 <B>找出關鍵字</B> → 勾選要用的詞 → 按 <B>組成布林語法</B>。抓不到官網時，把官網內容直接貼到下方文字框。</li>
-        <li><strong>方式 C｜用白話敘述：</strong>按 <B>✨ 自然語言轉換</B> → 輸入想查什麼，例如「髮基因洗髮精，包含品牌英文名 UraniQ」→ 按 <B>轉換</B> → 按 <B>套用到關鍵字</B>。</li>
+        <li><strong>方式 A｜原本就有設定好的語法：</strong>按 <B>A｜我已經有語法</B> → 貼到<F>KEYPO 查詢關鍵字</F>欄位。</li>
+        <li><strong>方式 B｜從官網找：</strong>按 <B>B｜從官網找</B> → 在<F>輸入品牌官網網址</F>欄貼上網址 → 按 <B>抓取官網</B> → 按 <B>找出關鍵字</B> → 勾選要用的詞 → 按 <B>組成布林語法</B>。抓不到官網時，把官網內容直接貼到下方文字框。</li>
+        <li><strong>方式 C｜用白話敘述：</strong>按 <B>C｜用白話敘述</B> → 輸入想查什麼，例如「髮基因洗髮精，包含品牌英文名 UraniQ」→ 按 <B>轉換</B> → 按 <B>套用到關鍵字</B>。</li>
       </ul>
 
       <div style={h}>步驟 3：檢查語法與命中數</div>

@@ -114,7 +114,8 @@ export default function HomePage() {
 
   // NL translate state
   const [trDesc, setTrDesc] = useState("")
-  const [showNL, setShowNL] = useState(false)
+  const [method, setMethod] = useState<"A" | "B" | "C">("A")
+  const [noiseMsg, setNoiseMsg] = useState({ text: "", ok: true })
   const [trLoading, setTrLoading] = useState(false)
   const [trResult, setTrResult] = useState<{ q: string; explain: string[]; err: string; total?: number } | null>(null)
 
@@ -237,7 +238,7 @@ export default function HomePage() {
     if (x.length) q += "!" + G(x)
     setKw(q)
     setExclAccts([]); setExclAcctNote("")
-    setTimeout(() => checkKw(), 100)
+    checkKw(q, [])
   }
 
   /* ── 雜訊檢查 ── */
@@ -245,8 +246,8 @@ export default function HomePage() {
     const k = kw.trim().replace(/\s*\n\s*/g, "")
     if (!k) return
     const le = localCheck(k)
-    if (le) { setKwMsg({ text: le, ok: false }); return }
-    setNoiseLoading(true); setShowNoiseOut(false); setKwMsg({ text: "抽樣主文中…", ok: true })
+    if (le) { setNoiseMsg({ text: le, ok: false }); return }
+    setNoiseLoading(true); setShowNoiseOut(false); setNoiseMsg({ text: "抽樣主文中…", ok: true })
     try {
       const base = { keyword: k, start_date: sd.replace(/-/g, ""), end_date: ed.replace(/-/g, ""), search_type: searchType }
       if (exclAccts.length) Object.assign(base, { author_filter: exclAccts.map(a => "!" + a).join(",") })
@@ -256,7 +257,7 @@ export default function HomePage() {
         arts = arts.concat(r.results || [])
         if ((r.meta?.total_pages || 1) <= pg) break
       }
-      if (!arts.length) { setKwMsg({ text: "期間內沒有抓到主文", ok: false }); setNoiseLoading(false); return }
+      if (!arts.length) { setNoiseMsg({ text: "期間內沒有抓到主文", ok: false }); setNoiseLoading(false); return }
 
       // Only check brand-name terms to avoid false positives (G4 fix)
       const brandTerms = posTerms(k).filter(t => t.length >= 2 && (t === brand || brand.includes(t) || t.includes(brand)))
@@ -265,7 +266,7 @@ export default function HomePage() {
 
       setNoiseArts(arts)
       setNoiseOv(ov)
-      setKwMsg({ text: `AI 判讀 ${arts.length} 篇主文…`, ok: true })
+      setNoiseMsg({ text: `AI 判讀 ${arts.length} 篇主文…`, ok: true })
 
       let nzItems: NoiseItem[] = [], nzNote = ""
       try {
@@ -281,8 +282,8 @@ export default function HomePage() {
       setNoiseOvChecked(ov.map(o => aiTerms.has(o.v)))
       setNoiseJChecked(nzItems.map(() => true))
       setShowNoiseOut(true)
-      setKwMsg({ text: "", ok: true })
-    } catch (e) { setKwMsg({ text: "雜訊檢查失敗：" + (e as Error).message, ok: false }) }
+      setNoiseMsg({ text: "", ok: true })
+    } catch (e) { setNoiseMsg({ text: "雜訊檢查失敗：" + (e as Error).message, ok: false }) }
     setNoiseLoading(false)
   }
 
@@ -302,19 +303,19 @@ export default function HomePage() {
     const note = newAccts.length ? "另外會排除帳號：" + newAccts.join("、") : ""
     setExclAcctNote(note)
     setShowNoiseOut(false)
-    setTimeout(() => checkKw(), 100)
+    checkKw(q, newAccts)
   }
 
   /* ── 語法檢查 ── */
-  async function checkKw() {
-    const k = kw.trim().replace(/\s*\n\s*/g, "")
+  async function checkKw(q = kw, accts = exclAccts) {
+    const k = q.trim().replace(/\s*\n\s*/g, "")
     if (!k) return
     const le = localCheck(k)
     if (le) { setKwMsg({ text: le, ok: false }); return }
     setKwMsg({ text: "檢查中…", ok: true })
     try {
       const r = await apiCall("keyword", {
-        ...(exclAccts.length ? { author_filter: exclAccts.map(a => "!" + a).join(",") } : {}),
+        ...(accts.length ? { author_filter: accts.map(a => "!" + a).join(",") } : {}),
         keyword: k,
         start_date: sd.replace(/-/g, ""), end_date: ed.replace(/-/g, ""),
         search_type: searchType
@@ -359,7 +360,6 @@ export default function HomePage() {
     if (!trResult?.q) return
     setKw(trResult.q)
     setExclAccts([]); setExclAcctNote("")
-    setShowNL(false)
   }
 
   /* ── 產生報告 ── */
@@ -713,17 +713,25 @@ export default function HomePage() {
 
       <main style={{ padding: "0 max(4vw,16px) 40px" }}>
         <Guide />
-        <div style={{ background: "#fff", borderRadius: 14, padding: 20, marginTop: 0, boxShadow: "0 4px 18px rgba(0,0,0,.08)", display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: "14px 18px" }}>
-
+        <StepCard n={1} title="輸入品牌名稱">
           {/* 品牌 */}
           <label style={labelStyle}>
             品牌顯示名稱 <small style={{ color: "#5d676d", fontWeight: 500 }}>放在封面與標題</small>
             <input style={inputStyle} value={brand} onChange={e => setBrand(e.target.value)} placeholder="品牌名稱" required />
           </label>
 
-          {/* ── A. 關鍵字找尋器 ── */}
-          <div style={{ gridColumn: "1/-1", border: "1.5px solid #d5dbe0", borderRadius: 12, padding: "14px 16px" }}>
-            <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 10, color: "#459592" }}>🔍 從官網與網路討論找關鍵字</div>
+        </StepCard>
+
+        <StepCard n={2} title="設定關鍵字" hint="三種方式選一種就好">
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" as const, marginBottom: 12 }}>
+            {([["A", "A｜我已經有語法"], ["B", "B｜從官網找"], ["C", "C｜用白話敘述"]] as const).map(([m, label]) => (
+              <button key={m} type="button" aria-pressed={method === m} onClick={() => setMethod(m)}
+                style={{ ...chipBtn, minHeight: 44, flex: "1 1 180px", ...(method === m ? { background: "#459592", color: "#fff", border: "1.5px solid #459592" } : {}) }}>{label}</button>
+            ))}
+          </div>
+          {method === "A" && <p style={hintStyle}>直接把語法貼到下面的關鍵字欄位。</p>}
+          {method === "B" && (
+            <div>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" as const, marginBottom: 8 }}>
               <input
                 style={{ ...inputStyle, flex: 1, minWidth: 200, fontSize: 14 }}
@@ -810,12 +818,47 @@ export default function HomePage() {
                 </div>
               </div>
             )}
-          </div>
-
-          {/* ── E. 關鍵字編輯器 ── */}
-          <div style={{ gridColumn: "1/-1" }}>
+                      </div>
+          )}
+          {method === "C" && (
+            <div>
+                <div style={{ marginTop: 8 }}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                    <textarea
+                      style={{ ...inputStyle, flex: 1, fontSize: 14, minHeight: 44, resize: "vertical" }}
+                      rows={2} placeholder="例如：髮基因洗髮精，包含品牌英文名 UraniQ"
+                      value={trDesc} onChange={e => setTrDesc(e.target.value)}
+                    />
+                    <button style={{ ...btnAlt, minHeight: 44, whiteSpace: "nowrap" as const }} type="button" onClick={() => runTranslate()} disabled={trLoading}>
+                      {trLoading ? "轉譯中…" : "轉換"}
+                    </button>
+                  </div>
+                  {trResult && (
+                    <div style={{ marginTop: 10, background: "#eef1f4", borderRadius: 10, padding: "12px 14px", fontSize: 14 }}>
+                      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>建議的布林語法</div>
+                      <code style={{ display: "block", background: "#fff", padding: "6px 10px", borderRadius: 6, fontFamily: "monospace", marginBottom: 6, wordBreak: "break-all" }}>{trResult.q}</code>
+                      {trResult.err ? (
+                        <span style={{ color: "#c0392b", fontWeight: 700 }}>語法仍有問題：{trResult.err}，請手動調整</span>
+                      ) : trResult.total != null ? (
+                        <span style={{ color: "#459592", fontWeight: 700 }}>語法正確，期間內命中 {fmt(trResult.total)} 則</span>
+                      ) : null}
+                      {trResult.explain.length > 0 && (
+                        <ul style={{ margin: "8px 0 8px 16px", padding: 0 }}>
+                          {trResult.explain.map((t, i) => <li key={i} style={{ marginBottom: 3 }}>{t}</li>)}
+                        </ul>
+                      )}
+                      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                        <button style={btnMain} type="button" onClick={applyTr}>套用到關鍵字</button>
+                        <button style={btnAlt} type="button" onClick={() => { setTrDesc(trDesc + "\n（請換一種寫法，涵蓋更多同義詞或更精準的排除）"); runTranslate() }}>換個寫法</button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+            </div>
+          )}
+          <div style={{ marginTop: 16, borderTop: "1px solid #e5e9ed", paddingTop: 14 }}>
             <label style={labelStyle}>
-              KEYPO 查詢關鍵字（布林語法）
+              KEYPO 查詢關鍵字（三種方式的結果都在這一欄）
               <small style={{ color: "#5d676d", fontWeight: 500 }}>報告所有數據都用這組關鍵字查詢</small>
             </label>
             <textarea
@@ -867,57 +910,26 @@ export default function HomePage() {
               </table>
             </details>
 
-            {/* D: NL 轉換 */}
-            <div style={{ marginBottom: 8 }}>
-              <button style={{ ...chipBtn, background: "#2d2d2d", color: "#FFD60A", borderColor: "#2d2d2d" }} type="button" onClick={() => { setShowNL(v => !v); setTrResult(null) }}>
-                ✨ 自然語言轉換
-              </button>
-              {showNL && (
-                <div style={{ marginTop: 8 }}>
-                  <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-                    <textarea
-                      style={{ ...inputStyle, flex: 1, fontSize: 14, minHeight: 44, resize: "vertical" }}
-                      rows={2} placeholder="例如：髮基因洗髮精，包含品牌英文名 UraniQ"
-                      value={trDesc} onChange={e => setTrDesc(e.target.value)}
-                    />
-                    <button style={{ ...btnAlt, minHeight: 44, whiteSpace: "nowrap" as const }} type="button" onClick={() => runTranslate()} disabled={trLoading}>
-                      {trLoading ? "轉譯中…" : "轉換"}
-                    </button>
-                  </div>
-                  {trResult && (
-                    <div style={{ marginTop: 10, background: "#eef1f4", borderRadius: 10, padding: "12px 14px", fontSize: 14 }}>
-                      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>建議的布林語法</div>
-                      <code style={{ display: "block", background: "#fff", padding: "6px 10px", borderRadius: 6, fontFamily: "monospace", marginBottom: 6, wordBreak: "break-all" }}>{trResult.q}</code>
-                      {trResult.err ? (
-                        <span style={{ color: "#c0392b", fontWeight: 700 }}>語法仍有問題：{trResult.err}，請手動調整</span>
-                      ) : trResult.total != null ? (
-                        <span style={{ color: "#459592", fontWeight: 700 }}>語法正確，期間內命中 {fmt(trResult.total)} 則</span>
-                      ) : null}
-                      {trResult.explain.length > 0 && (
-                        <ul style={{ margin: "8px 0 8px 16px", padding: 0 }}>
-                          {trResult.explain.map((t, i) => <li key={i} style={{ marginBottom: 3 }}>{t}</li>)}
-                        </ul>
-                      )}
-                      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                        <button style={btnMain} type="button" onClick={applyTr}>套用到關鍵字</button>
-                        <button style={btnAlt} type="button" onClick={() => { setTrDesc(trDesc + "\n（請換一種寫法，涵蓋更多同義詞或更精準的排除）"); runTranslate() }}>換個寫法</button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+          </div>
+        </StepCard>
 
-            {/* B: Noise check button + syntax check */}
-            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" as const }}>
-              <button style={btnAlt} type="button" onClick={checkKw}>檢查語法與命中數</button>
-              <button style={{ ...btnAlt, background: "#555" }} type="button" onClick={runNoise} disabled={noiseLoading}>
-                {noiseLoading ? "檢查中…" : "雜訊檢查"}
-              </button>
-              {kwMsg.text && <span style={{ fontSize: 14, fontWeight: 700, color: kwMsg.ok ? "#459592" : "#c0392b" }}>{kwMsg.text}</span>}
-            </div>
-            {exclAcctNote && <div style={{ marginTop: 6, fontSize: 13, color: "#5d676d", fontWeight: 500 }}>{exclAcctNote}</div>}
+        <StepCard n={3} title="檢查語法與命中數">
+          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" as const }}>
+            <button style={btnAlt} type="button" onClick={() => checkKw()}>檢查語法與命中數</button>
+            {kwMsg.text && <span style={{ fontSize: 14, fontWeight: 700, color: kwMsg.ok ? "#459592" : "#c0392b" }}>{kwMsg.text}</span>}
+          </div>
+          <span style={hintStyle}>依步驟 5 的期間計算：{sd} ～ {ed}</span>
+        </StepCard>
 
+        <StepCard n={4} title="雜訊檢查" hint="勾選跟品牌無關的項目，按排除">
+          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" as const }}>
+            <button style={btnAlt} type="button" onClick={runNoise} disabled={noiseLoading}>
+              {noiseLoading ? "檢查中…" : "雜訊檢查"}
+            </button>
+            {noiseMsg.text && <span style={{ fontSize: 14, fontWeight: 700, color: noiseMsg.ok ? "#459592" : "#c0392b" }}>{noiseMsg.text}</span>}
+          </div>
+          <span style={hintStyle}>依步驟 5 的期間計算：{sd} ～ {ed}</span>
+          {exclAcctNote && <div style={{ marginTop: 6, fontSize: 13, color: "#5d676d", fontWeight: 500 }}>{exclAcctNote}</div>}
             {/* B: Noise result */}
             {showNoiseOut && (
               <div style={{ marginTop: 10, background: "#fafafa", border: "1.5px solid #d5dbe0", borderRadius: 10, padding: "14px 16px" }}>
@@ -970,8 +982,10 @@ export default function HomePage() {
                 )}
               </div>
             )}
-          </div>
+        </StepCard>
 
+        <StepCard n={5} title="選期間與資料來源">
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: "14px 18px" }}>
           {/* 日期 */}
           <label style={labelStyle}>
             開始日期
@@ -982,8 +996,9 @@ export default function HomePage() {
             <input type="date" style={inputStyle} value={ed} onChange={e => setEd(e.target.value)} required />
           </label>
 
+          </div>
           {/* F3: 資料來源 checkboxes 22×22 */}
-          <div style={{ gridColumn: "1/-1" }}>
+          <div style={{ marginTop: 14 }}>
             <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>資料來源</div>
             <div style={{ display: "flex", flexWrap: "wrap" as const, gap: "8px 16px" }}>
               {(["NEWS", "SM", "BBS", "BLOG"] as const).map(s => (
@@ -995,17 +1010,12 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* 操作 */}
-          <div style={{ gridColumn: "1/-1", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" as const }}>
-            <button style={btnMain} type="button" onClick={generate} disabled={running}>
-              {running ? "產生中…" : "產生報告"}
-            </button>
-            <button style={{ ...btnAlt, opacity: ranOnce ? 1 : 0.4, cursor: ranOnce ? "pointer" : "not-allowed" }} type="button" onClick={downloadPPT} disabled={!ranOnce}>
-              下載 PPT
-            </button>
-          </div>
-        </div>
+        </StepCard>
 
+        <StepCard n={6} title="產生報告">
+          <button style={btnMain} type="button" onClick={generate} disabled={running}>
+            {running ? "產生中…" : "產生報告"}
+          </button>
         {/* progress */}
         {steps.length > 0 && (
           <div style={{ marginTop: 16, display: "grid", gap: 4, fontSize: 14 }}>
@@ -1041,6 +1051,10 @@ export default function HomePage() {
           </div>
         )}
 
+        </StepCard>
+
+        <StepCard n={7} title="檢查與修改" hint={slides.length ? "直接點投影片上的文字就能改" : "產生報告後，投影片會出現在下方"} />
+
         {/* deck */}
         {slides.length > 0 && (
           <div ref={deckRef} style={{ display: "grid", gap: 22, paddingTop: 24 }} onClick={e => { const t = (e.target as HTMLElement).closest<HTMLElement>(".pk[data-href]"); if (t && (e.metaKey || e.ctrlKey)) window.open(t.dataset.href, "_blank", "noopener") }}>
@@ -1069,11 +1083,31 @@ export default function HomePage() {
             ))}
           </div>
         )}
+
+        <StepCard n={8} title="下載簡報" sticky={slides.length > 0}>
+          <button style={{ ...btnAlt, opacity: ranOnce ? 1 : 0.4, cursor: ranOnce ? "pointer" : "not-allowed" }} type="button" onClick={downloadPPT} disabled={!ranOnce}>
+            下載 PPT
+          </button>
+        </StepCard>
       </main>
     </div>
   )
 }
 
+function StepCard({ n, title, hint, sticky, children }: { n: number; title: string; hint?: string; sticky?: boolean; children?: React.ReactNode }) {
+  return (
+    <section style={{ background: "#fff", borderRadius: 14, padding: "16px 20px", marginTop: 14, boxShadow: "0 4px 18px rgba(0,0,0,.08)", ...(sticky ? { position: "sticky" as const, bottom: 8, zIndex: 10, border: "2px solid #459592" } : {}) }}>
+      <h2 style={{ display: "flex", alignItems: "center", flexWrap: "wrap" as const, gap: 10, margin: children ? "0 0 12px" : 0, fontSize: 18, fontWeight: 900 }}>
+        <span style={{ background: "#459592", color: "#fff", borderRadius: 20, padding: "2px 12px", fontSize: 14, whiteSpace: "nowrap" as const }}>步驟 {n}</span>
+        {title}
+        {hint && <span style={hintStyle}>{hint}</span>}
+      </h2>
+      {children}
+    </section>
+  )
+}
+
+const hintStyle: React.CSSProperties = { display: "block", fontSize: 13, fontWeight: 500, color: "#5d676d", margin: "4px 0 0" }
 const labelStyle: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 5, fontWeight: 700, fontSize: 14 }
 const inputStyle: React.CSSProperties = { font: "inherit", fontSize: 16, padding: "10px 12px", border: "1.5px solid #d5dbe0", borderRadius: 9, background: "#eef1f4", color: "#15191c", minHeight: 44 }
 const btnMain: React.CSSProperties = { font: "inherit", fontWeight: 700, minHeight: 46, padding: "0 22px", borderRadius: 10, border: 0, cursor: "pointer", background: "#459592", color: "#fff" }
