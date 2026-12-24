@@ -66,7 +66,7 @@ async function aiCall(task: string, input: object): Promise<unknown> {
   return data
 }
 
-export default function HomePage() {
+export default function HomePage({ isAdmin = false }: { isAdmin?: boolean }) {
   const [brand, setBrand] = useState("上野烤肉飯")
   const [kw, setKw] = useState("上野烤肉飯")
   const [sd, setSd] = useState(() => lastMonthRange().sd)
@@ -707,6 +707,7 @@ export default function HomePage() {
             <h1 style={{ margin: 0, fontSize: "clamp(22px,3vw,36px)", fontWeight: 900, lineHeight: 1.1 }}>KEYPO 聲量分析報告產生器</h1>
             <p style={{ margin: "4px 0 0", opacity: 0.9, fontSize: 14 }}>填好品牌和期間，按「產生報告」即可產生 24 頁 TRACKER 版型投影片</p>
           </div>
+          {isAdmin && <a href="/admin" style={{ color: "#fff", fontSize: 14, fontWeight: 700, marginLeft: "auto", marginRight: 16 }}>帳號管理</a>}
           <a href="/api/auth/signout" style={{ color: "#fff", fontSize: 14, opacity: 0.8, textDecoration: "none" }}>登出</a>
         </div>
       </header>

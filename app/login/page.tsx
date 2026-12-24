@@ -2,7 +2,8 @@ import { signIn } from "@/auth"
 
 export const instant = false
 
-export default function LoginPage() {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ pending?: string; error?: string }> }) {
+  const { pending, error } = await searchParams
   return (
     <div className="min-h-screen flex items-center justify-center" style={{ background: "#F3F5F9" }}>
       <div className="bg-white rounded-2xl shadow-lg p-10 w-full max-w-sm text-center">
@@ -13,6 +14,17 @@ export default function LoginPage() {
           <h1 className="text-xl font-bold text-gray-800">KEYPO 聲量報告產生器</h1>
           <p className="text-sm text-gray-500 mt-1">翠克數位行銷 內部工具</p>
         </div>
+
+        {pending && (
+          <p role="status" className="text-sm font-bold rounded-lg p-3 mb-4" style={{ background: "#fffbe6", border: "1.5px solid #FFD60A", color: "#15191c" }}>
+            已送出開通申請。請通知管理者核准，核准後再按一次下方按鈕登入。
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="text-sm font-bold mb-4" style={{ color: "#c0392b" }}>
+            這個帳號無法登入，請聯絡管理者。
+          </p>
+        )}
 
         <form
           action={async () => {
