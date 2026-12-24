@@ -393,7 +393,7 @@ export default function HomePage() {
       // F1: period truncation warning
       const gotFirst = vt.date[0]
       if (gotFirst && gotFirst > sd) {
-        setSteps(prev => [...prev, { text: `⚠️ KEYDATA 只回傳 ${gotFirst} 起的資料（試用帳號單次查詢最多約 31 天），報告內容以實際回傳區間為準。`, status: "ok" }])
+        setSteps(prev => [...prev, { text: `⚠️ KEYDATA 只回傳 ${gotFirst} 起的資料，報告內容以實際回傳區間為準。`, status: "ok" }])
       }
 
       // 3 volume_distribution
