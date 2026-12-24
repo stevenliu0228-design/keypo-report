@@ -1,4 +1,5 @@
 "use client"
+import Guide from "./Guide"
 import { useState, useEffect, useRef, useCallback } from "react"
 import { build, findPeaks, posTerms, overlaps, type SlideData, type ReportData } from "@/lib/slides"
 
@@ -711,7 +712,8 @@ export default function HomePage() {
       </header>
 
       <main style={{ padding: "0 max(4vw,16px) 40px" }}>
-        <div style={{ background: "#fff", borderRadius: 14, padding: 20, marginTop: -6, boxShadow: "0 4px 18px rgba(0,0,0,.08)", display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: "14px 18px" }}>
+        <Guide />
+        <div style={{ background: "#fff", borderRadius: 14, padding: 20, marginTop: 0, boxShadow: "0 4px 18px rgba(0,0,0,.08)", display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: "14px 18px" }}>
 
           {/* 品牌 */}
           <label style={labelStyle}>
