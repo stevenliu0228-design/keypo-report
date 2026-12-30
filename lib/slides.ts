@@ -128,13 +128,29 @@ function heatSVG(W: number, H: number, periods: string[], chans: SpChannel[], ma
   return s + "</svg>"
 }
 
+// 量文字實際寬度（瀏覽器用 canvas；沒有 canvas 時中日韓字元算 1.0、其他算 0.6）
+function textMeasurer() {
+  const cv = typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null
+  return (w: string, fs: number, weight = 700) => {
+    if (cv) { cv.font = `${weight} ${fs}px "Noto Sans TC","Microsoft JhengHei",sans-serif`; return cv.measureText(w).width }
+    return [...w].reduce((s, ch) => s + (/[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.6), 0) * fs
+  }
+}
+
+/* 關鍵領袖：只看被回文數＋按讚數，合計高的排前面 */
+export function rankLeaders(rows: Leader[]): Leader[] {
+  const sum = (r: Leader) => (r.replies || 0) + (r.likes || 0)
+  return rows.filter(r => sum(r) > 0).sort((a, b) => sum(b) - sum(a))
+}
+
 function leaderSVG(W: number, H: number, rows: Leader[]) {
-  const L = 210, T = 60, R = 40
+  const L = 280, T = 60, R = 60
   const bh = Math.min(30, (H - T - 50) / Math.max(1, rows.length) - 6)
-  const mx = niceMax(Math.max(1, ...rows.map(r => r.posts + r.replies + r.likes)))
+  const mx = niceMax(Math.max(1, ...rows.map(r => r.replies + r.likes)))
   const w = W - L - R, xs = (v: number) => v / mx * w
+  const measure = textMeasurer()
   let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Noto Sans TC,Microsoft JhengHei,sans-serif"><rect width="${W}" height="${H}" fill="#fff"/>`
-  ;([["發表次數", "#3E6A85"], ["被回文數", "#87BDA3"], ["按讚次數", "#E5994E"]] as [string, string][]).forEach(([t, c], i) => {
+  ;([["被回文數", "#87BDA3"], ["按讚次數", "#E5994E"]] as [string, string][]).forEach(([t, c], i) => {
     s += `<rect x="${20 + i * 130}" y="18" width="18" height="18" fill="${c}"/><text x="${44 + i * 130}" y="33" font-size="15" fill="#333">${t}</text>`
   })
   for (let k = 0; k <= 5; k++) {
@@ -143,40 +159,57 @@ function leaderSVG(W: number, H: number, rows: Leader[]) {
   }
   rows.forEach((r, i) => {
     const yy = T + i * (bh + 6)
-    let nm = r.source + " -- " + r.name
-    if (nm.length > 22) nm = nm.slice(0, 21) + "…"
+    let nm = `${plat(r.source)}-${r.name}`
+    if (measure(nm, 14, 400) > L - 20) {
+      const chars = [...nm]
+      while (chars.length && measure(chars.join("") + "…", 14, 400) > L - 20) chars.pop()
+      nm = chars.join("") + "…"
+    }
     s += `<text x="${L - 10}" y="${yy + bh / 2 + 5}" text-anchor="end" font-size="14" fill="#333">${esc(nm)}</text>`
     let x0 = L
-    ;([[r.posts, "#3E6A85"], [r.replies, "#87BDA3"], [r.likes, "#E5994E"]] as [number, string][]).forEach(([v, c]) => {
+    ;([[r.replies, "#87BDA3"], [r.likes, "#E5994E"]] as [number, string][]).forEach(([v, c]) => {
       const ww = xs(v)
       s += `<rect x="${x0}" y="${yy}" width="${ww}" height="${bh}" fill="${c}"/>`
       x0 += ww
     })
+    s += `<text x="${x0 + 6}" y="${yy + bh / 2 + 5}" font-size="13" fill="#333">${fmt(r.replies + r.likes)}</text>`
   })
   return s + "</svg>"
 }
 
 function cloudSVG(W: number, H: number, items: { name: string; font_size?: number; value?: number }[]) {
   const C = ["#36aa7f", "#436fa5", "#afcc84", "#c6b291", "#8dc2e8", "#61707d", "#718291", "#8397a8", "#98aaba", "#b5c1cc"]
-  const mf = Math.max(1, ...items.map(i => i.font_size || i.value || 1))
-  const placed: { x: number; y: number; w: number; h: number }[] = []
-  let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Noto Sans TC,Microsoft JhengHei,sans-serif"><rect width="${W}" height="${H}" fill="#fff"/>`
-  // Server-side: use approximate char width (no canvas)
-  items.forEach((it, k) => {
-    const fs = Math.max(18, Math.floor(110 * (it.font_size || it.value || 1) / mf))
-    let word = String(it.name)
-    if (word.length > 15) word = word.slice(0, 14) + "…"
-    const tw = word.length * fs * 0.65, th = fs * 1.05
-    for (let a = 0; a < 2400; a++) {
-      const t = a * .17, rx = W / 2 + t * Math.cos(t) * 3.2 - tw / 2, ry = H / 2 + t * Math.sin(t) * 1.7 - th / 2
-      if (rx < 8 || ry < 8 || rx + tw > W - 8 || ry + th > H - 8) continue
-      if (placed.some(p => rx < p.x + p.w && rx + tw > p.x && ry < p.y + p.h && ry + th > p.y)) continue
-      placed.push({ x: rx, y: ry, w: tw, h: th })
-      s += `<text x="${rx}" y="${ry + fs * .88}" font-size="${fs}" font-weight="700" fill="${k < 10 ? C[k] : "#A0A7BC"}">${esc(word)}</text>`
-      break
-    }
-  })
-  return s + "</svg>"
+  const list = items.slice(0, 45)
+  const mf = Math.max(1, ...list.map(i => i.value || i.font_size || 1))
+  const measure = textMeasurer()
+
+  // 依指定縮放比例排版；回傳排好的字，以及前 30 名是否全部放得下
+  const layout = (scale: number) => {
+    const placed: { x: number; y: number; w: number; h: number }[] = []
+    let texts = "", allTop = true
+    list.forEach((it, k) => {
+      const fs = Math.round((16 + 72 * Math.sqrt((it.value || it.font_size || 1) / mf)) * scale)
+      let word = String(it.name)
+      if (word.length > 15) word = word.slice(0, 14) + "…"
+      const tw = measure(word, fs), th = fs * 1.05, gap = Math.max(4, fs * 0.12)
+      for (let a = 0; a < 2400; a++) {
+        const t = a * .17, x = W / 2 + t * Math.cos(t) * 1.7 * (W / H) - tw / 2, y = H / 2 + t * Math.sin(t) * 1.7 - th / 2
+        if (x < 8 || y < 8 || x + tw > W - 8 || y + th > H - 8) continue
+        const box = { x: x - gap, y: y - gap, w: tw + gap * 2, h: th + gap * 2 }
+        if (placed.some(p => box.x < p.x + p.w && box.x + box.w > p.x && box.y < p.y + p.h && box.y + box.h > p.y)) continue
+        placed.push(box)
+        // textLength 鎖定寬度，網頁與 PPT 轉圖時不會因字型差異而疊字
+        texts += `<text x="${x}" y="${y + fs * .88}" font-size="${fs}" font-weight="700" textLength="${tw}" lengthAdjust="spacingAndGlyphs" fill="${k < 10 ? C[k] : "#A0A7BC"}">${esc(word)}</text>`
+        return
+      }
+      if (k < 30) allTop = false
+    })
+    return { texts, allTop }
+  }
+
+  let scale = 1, out = layout(scale)
+  for (let n = 0; n < 4 && !out.allTop; n++) { scale *= 0.9; out = layout(scale) }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Noto Sans TC,Microsoft JhengHei,sans-serif"><rect width="${W}" height="${H}" fill="#fff"/>${out.texts}</svg>`
 }
 
 /* layout helpers */
@@ -256,7 +289,8 @@ export function build(D: ReportData): SlideData[] {
   S.push({ bg: "#F3F5F9", html: `${bg()}${ttl("聲量傳播趨勢")}${logo(false)}${note("＊以『討論筆數』為劃分標準", 1075, 205, 24)}<div data-k="img" class="chartbox" style="left:236px;top:300px;width:1090px;height:380px">${heatSVG(1090, 380, D.sp.periods, D.sp.channels, D.sp.max_value || 1)}</div><div data-k="text" contenteditable style="left:236px;top:735px;width:1150px;font-size:30px;font-weight:900;color:#FF0000;line-height:1.4"><span style="color:#000">＊討論度前五名：</span>${esc(top5(D.sp.channels))}</div>` })
 
   // 11 關鍵領袖
-  S.push({ bg: "#F3F5F9", html: `${bg()}${ttl("關鍵領袖")}${logo(false)}<div data-k="img" class="chartbox" style="left:475px;top:80px;width:650px;height:665px">${leaderSVG(650, 665, D.ol)}</div><div data-k="text" contenteditable style="left:540px;top:780px;width:1000px;font-size:28px;font-weight:900;color:#FF0000;line-height:1.4"><span style="color:#000">＊討論度前五名：</span>${esc(top5(D.ol))}</div>${note("＊以『討論數』＋『按讚數』為劃分標準", 175, 862, 22)}` })
+  const leaders = rankLeaders(D.ol)
+  S.push({ bg: "#F3F5F9", html: `${bg()}${ttl("關鍵領袖")}${logo(false)}<div data-k="img" class="chartbox" style="left:475px;top:80px;width:650px;height:665px">${leaderSVG(650, 665, leaders.slice(0, 10))}</div><div data-k="text" contenteditable style="left:540px;top:780px;width:1000px;font-size:28px;font-weight:900;color:#FF0000;line-height:1.4"><span style="color:#000">＊討論度前五名：</span>${esc(top5(leaders))}</div>${note("＊以『討論數』＋『按讚數』為劃分標準", 175, 862, 22)}` })
 
   // 12 章節
   S.push(section("熱門關鍵字"))

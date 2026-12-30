@@ -444,7 +444,7 @@ export default function HomePage({ isAdmin = false }: { isAdmin?: boolean }) {
 
       // 7 opinion_leader - G1: use results.leaders
       st = addStep("7. 抓取關鍵領袖")
-      const olr = await apiCall("opinion_leader", { ...base, top_k: 20 }) as { results?: { leaders?: { rank?: number; source: string; name: string; channel_type?: string; likes: number; replies: number; posts: number }[] } }
+      const olr = await apiCall("opinion_leader", { ...base, top_k: 50 }) as { results?: { leaders?: { rank?: number; source: string; name: string; channel_type?: string; likes: number; replies: number; posts: number }[] } }
       const ol = olr.results?.leaders || []
       st("ok")
 
