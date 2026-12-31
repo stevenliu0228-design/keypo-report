@@ -629,13 +629,13 @@ export default function HomePage({ isAdmin = false }: { isAdmin?: boolean }) {
         const w = I(wpx)
         const h = I(px(el.style.height, el.offsetHeight))
         const cs = getComputedStyle(el)
-        // 直屬的 svg 只有燈泡裝飾（圖表包在 .chartbox 裡），PPT 不匯出
+        // 直屬 svg 不匯出（圖表包在 .chartbox 裡）
         if (el.tagName.toLowerCase() === "svg") continue
         if (k === "img") {
           const data = await rasterEl(el)
           if (data) s.addImage({ data, x, y, w, h })
         } else if (k === "rect") {
-          s.addShape("rect", { x, y, w, h, fill: { color: hexCol(cs.backgroundColor) }, line: { color: hexCol(cs.backgroundColor) } })
+          s.addShape("rect", { x, y, w, h, fill: { color: hexCol(cs.backgroundColor) }, ...(el.classList.contains("pkline") ? {} : { line: { color: hexCol(cs.backgroundColor) } }) })
         } else if (k === "text") {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const runs: { text: string; options: any }[] = []
@@ -649,16 +649,19 @@ export default function HomePage({ isAdmin = false }: { isAdmin?: boolean }) {
           const pkUrl = safeUrlPPT(el.dataset.href ?? null)
           if (pkUrl) runs.forEach(r => { r.options.hyperlink = { url: pkUrl } })
           if (!runs.length) runs.push({ text: " ", options: {} })
+          const center = el.dataset.center === "1" // 章節頁：整張投影片上下左右置中
+          // 沒指定寬度的文字框是照網頁字型量的，PowerPoint 字型略寬，放寬一點避免多折一行
+          const fit = !el.style.width && cs.textAlign !== "center" && cs.textAlign !== "right" ? w * 1.2 + 0.1 : w
           s.addText(runs, {
-            x, y, w: Math.max(w, 0.5), h: Math.max(h, 0.3),
+            x, y, w: Math.max(fit, 0.5), h: Math.max(h, 0.3),
             fontFace: "Microsoft JhengHei",
             fontSize: PT(parseFloat(cs.fontSize)),
             bold: +cs.fontWeight >= 600,
             align: cs.textAlign === "center" ? "center" : cs.textAlign === "right" ? "right" : "left",
-            valign: "top",
+            valign: center ? "middle" : "top",
             underline: cs.textDecorationLine.includes("underline") ? { style: "sng" } : undefined,
             margin: 0,
-            lineSpacingMultiple: 1.15,
+            lineSpacingMultiple: center ? 1 : 1.15,
           })
         } else if (k === "table") {
           const fs = PT(parseFloat(cs.fontSize))
