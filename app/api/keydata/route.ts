@@ -2,7 +2,7 @@ import { auth } from "@/auth"
 import { callKeydata, ALLOWED_TOOLS } from "@/lib/keydata"
 import { NextRequest, NextResponse } from "next/server"
 
-export const maxDuration = 60
+export const maxDuration = 150 // 含一次重新連線重試
 
 export async function POST(req: NextRequest) {
   const session = await auth()

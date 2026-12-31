@@ -48,7 +48,7 @@ async function apiCall(tool: string, input: object): Promise<unknown> {
     const code = data?.error?.code || ""
     const msg = data?.error?.message || "API 錯誤"
     if (r.status === 401) throw new Error("登入已過期，請重新整理頁面後再登入")
-    if (r.status === 429) throw new Error("KEYDATA 請求過於頻繁，請稍後再試（" + msg + "）")
+    if (r.status === 429) throw new Error(msg)
     if (r.status === 502) throw new Error("KEYDATA 資料來源暫時無法連線，請稍後重試（" + msg + "）")
     throw new Error(code ? `[${code}] ${msg}` : msg)
   }
